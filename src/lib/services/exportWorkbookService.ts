@@ -27,6 +27,20 @@ import {
   summarizeDailyByMonth,
   type ReportRange,
 } from '@/lib/finance/report';
+import {
+  computePerShiftPayrollReport,
+  isExcludedPayrollAccount,
+  type PerShiftPayrollReport,
+} from '@/lib/services/perShiftPayrollService';
+import {
+  appendAllShiftSlipsSheet,
+  appendFullPayrollWorkbookSheets,
+  appendShiftPayrollRecapSheet,
+  type PayrollSlipGroupInput,
+  type PayrollSlipMemberInput,
+  type PayrollSlipSessionInput,
+  type PayrollWorkbookInput,
+} from '@/lib/utils/payrollSlipExcelBuilder';
 
 export const EXPORT_MAX_ROWS = 10_000;
 
@@ -147,6 +161,7 @@ function normalizeArgb(hex: string): string {
 export function applyServerPageSetup(
   ws: ExcelJS.Worksheet,
   orientation: 'landscape' | 'portrait' = 'landscape',
+  printTitlesRow?: string,
 ): void {
   ws.pageSetup = {
     paperSize: 9, // A4
@@ -154,6 +169,7 @@ export function applyServerPageSetup(
     fitToPage: true,
     fitToWidth: 1,
     fitToHeight: 0,
+    ...(printTitlesRow ? { printTitlesRow } : {}),
     margins: {
       left: 0.35,
       right: 0.35,
@@ -248,6 +264,8 @@ export function styleDataTable(
     customSumFormula?: (colIdx: number, colLtr: string) => string;
     sumFilter?: { col: number; equals: string };
     freezeHeader?: boolean;
+    freezeCol?: number;
+    printTitlesRow?: string;
   },
 ): void {
   const {
@@ -264,6 +282,8 @@ export function styleDataTable(
     customSumFormula,
     sumFilter,
     freezeHeader = true,
+    freezeCol = 0,
+    printTitlesRow,
   } = opts;
 
   if (lastDataRow >= firstDataRow) {
@@ -280,6 +300,7 @@ export function styleDataTable(
       for (let c = 1; c <= colCount; c++) {
         const cell = row.getCell(c);
         const isNumericCol = rupiahCols.includes(c) || intCols.includes(c) || pctCols.includes(c);
+        const isPlaceholderDash = cell.value === '-' || cell.value === '—';
         const colWidth = Number(ws.getColumn(c).width ?? 16);
         const shouldWrap = !isNumericCol && colWidth >= 22;
 
@@ -287,20 +308,31 @@ export function styleDataTable(
         cell.border = THIN_BORDER;
         cell.alignment = {
           vertical: 'middle',
-          horizontal: isNumericCol ? 'right' : 'left',
+          horizontal: isPlaceholderDash ? 'center' : isNumericCol ? 'right' : 'left',
           wrapText: shouldWrap,
         };
         if (isZebra) cell.fill = ZEBRA_FILL;
-        if (rupiahCols.includes(c)) cell.numFmt = RUPIAH_FMT;
-        if (intCols.includes(c)) cell.numFmt = INT_FMT;
-        if (pctCols.includes(c)) cell.numFmt = PCT_FMT;
+        if (!isPlaceholderDash) {
+          if (rupiahCols.includes(c)) cell.numFmt = RUPIAH_FMT;
+          if (intCols.includes(c)) cell.numFmt = INT_FMT;
+          if (pctCols.includes(c)) cell.numFmt = PCT_FMT;
+        }
 
         if (shouldWrap && typeof cell.value === 'string' && cell.value.length > 0) {
           wrapCandidates.push({ text: cell.value, width: colWidth });
         }
 
-        if (matchesFilter && sumCols.includes(c) && typeof cell.value === 'number' && Number.isFinite(cell.value)) {
-          colSums.set(c, (colSums.get(c) ?? 0) + cell.value);
+        if (matchesFilter && sumCols.includes(c)) {
+          const val = cell.value;
+          const numVal =
+            typeof val === 'number'
+              ? val
+              : typeof val === 'object' && val !== null && 'result' in val && typeof val.result === 'number'
+                ? val.result
+                : NaN;
+          if (Number.isFinite(numVal)) {
+            colSums.set(c, (colSums.get(c) ?? 0) + numVal);
+          }
         }
       }
 
@@ -336,7 +368,18 @@ export function styleDataTable(
   }
 
   if (freezeHeader) {
-    ws.views = [{ state: 'frozen', ySplit: headerRowIdx, showGridLines: true }];
+    ws.views = [
+      {
+        state: 'frozen',
+        ySplit: headerRowIdx,
+        ...(freezeCol > 0 ? { xSplit: freezeCol } : {}),
+        showGridLines: true,
+      },
+    ];
+    ws.pageSetup = {
+      ...ws.pageSetup,
+      printTitlesRow: printTitlesRow ?? `1:${headerRowIdx}`,
+    };
     ws.autoFilter = {
       from: { row: headerRowIdx, column: 1 },
       to: { row: Math.max(headerRowIdx, lastDataRow), column: colCount },
@@ -350,7 +393,9 @@ export function setWidths(ws: ExcelJS.Worksheet, widths: readonly number[]): voi
   });
 }
 
-export function writeRowValues(ws: ExcelJS.Worksheet, rowIdx: number, values: readonly (string | number | null)[]): void {
+export type ServerExcelCellValue = string | number | null | { formula: string; result: number };
+
+export function writeRowValues(ws: ExcelJS.Worksheet, rowIdx: number, values: readonly ServerExcelCellValue[]): void {
   const row = ws.getRow(rowIdx);
   values.forEach((v, idx) => {
     row.getCell(idx + 1).value = typeof v === 'string' ? sanitizeExcelText(v) : v;
@@ -392,13 +437,16 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
   const truncatedSheets: string[] = [];
 
   // ── Sheet 1: Ringkasan Hasil ────────────────────────────────
-  const wsSum = wb.addWorksheet('Ringkasan Hasil', { views: [{ showGridLines: true }] });
+  const wsSum = wb.addWorksheet('Ringkasan Hasil', {
+    views: [{ state: 'frozen', ySplit: 4, showGridLines: true }],
+  });
   addBannerBlock(
     wsSum,
     'LAPORAN HASIL PENJUALAN & KEUANGAN — UKM WIRAMART UNPERBA',
     `Periode: ${range.label} (${range.startDate} s/d ${range.endDate} WIB) | Dicetak: ${generatedWib} WIB`,
     4,
   );
+  wsSum.pageSetup = { ...wsSum.pageSetup, printTitlesRow: '1:4' };
   setWidths(wsSum, [38, 22, 20, 44]);
 
   const { summary, checks } = report;
@@ -568,7 +616,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     freezeHeader: false,
   });
 
-  // Tabel Harian tepat di bawah Tabel Bulanan
+  // Tabel Harian tepat di bawah Tabel Bulanan (urutan kolom B/C/D sejajar dengan tabel bulanan)
   tr = mLast + 3;
   const dailyHeaderRow = tr;
   setHeaderRow(
@@ -576,9 +624,9 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     dailyHeaderRow,
     [
       'Tanggal (WIB)',
+      'Hari ke-',
       'Tx Sukses',
       'Tx Void',
-      'Hari ke-',
       'Omzet (Rp)',
       'Cash (Rp)',
       'QRIS (Rp)',
@@ -586,8 +634,8 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
       'Laba Kotor (Rp)',
       'Margin %',
       'Biaya + Paten (Rp)',
-      'Bagi Hasil (Rp)',
-      'Laba Bersih (Rp)',
+      'Bagi Hasil 50% (Rp)',
+      'Laba Bersih Toko (Rp)',
     ],
     SERVER_EXCEL_COLOR.HEADER_SUB,
   );
@@ -601,9 +649,9 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
       const mPct = d.omzet > 0 ? Math.round((d.labaKotor / d.omzet) * 1000) / 10 : 0;
       writeRowValues(wsTime, tr, [
         d.date,
+        idx + 1,
         d.txCount,
         d.voidCount,
-        idx + 1,
         d.omzet,
         d.omzetCash,
         d.omzetQris,
@@ -626,10 +674,16 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     intCols: [2, 3, 4],
     rupiahCols: [5, 6, 7, 8, 9, 11, 12, 13],
     pctCols: [10],
-    sumCols: [2, 3, 5, 6, 7, 8, 9, 11, 12, 13],
+    sumCols: [3, 4, 5, 6, 7, 8, 9, 11, 12, 13],
     sumLabel: 'TOTAL HARIAN',
     freezeHeader: false,
   });
+  wsTime.views = [{ state: 'frozen', ySplit: 2, xSplit: 1, showGridLines: true }];
+  wsTime.pageSetup = { ...wsTime.pageSetup, printTitlesRow: '1:2' };
+  wsTime.autoFilter = {
+    from: { row: dailyHeaderRow, column: 1 },
+    to: { row: Math.max(dailyHeaderRow, dLast), column: 13 },
+  };
   rowCounts['Rekap Bulanan & Harian'] = report.daily.length;
 
   // ── Sheet 3: Rekap Per Kasir & Per Jam (WIB) ────────────────
@@ -841,6 +895,8 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     sumLabel: 'TOTAL PER JAM',
     freezeHeader: false,
   });
+  wsKasirJam.views = [{ state: 'frozen', ySplit: 2, xSplit: 1, showGridLines: true }];
+  wsKasirJam.pageSetup = { ...wsKasirJam.pageSetup, printTitlesRow: '1:2' };
   rowCounts['Rekap Per Kasir & Jam'] = cashierClean.length + hourlyClean.length;
 
   // ── Sheet 4: Produk Terlaris & Laba ─────────────────────────
@@ -915,6 +971,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     sumCols: [4, 5, 6, 7, 9],
     sumLabelCol: 2,
     sumLabel: 'TOTAL PRODUK',
+    freezeCol: 2,
   });
   rowCounts['Produk Terlaris & Laba'] = productAggRows.length;
 
@@ -1001,19 +1058,19 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
   addBannerBlock(
     wsShift,
     'AUDIT SHIFT, KAS LACI & KAS GERAK (WIB)',
-    `Periode: ${range.label} | Waktu Masuk & Tutup lengkap dengan tanggal WIB`,
-    13,
+    `Periode: ${range.label} | Sesi buka-tutup laci kas POS (dapat >1 sesi per shift bila ada oper kasir/reopen) | Waktu WIB`,
+    14,
   );
-  setWidths(wsShift, [24, 14, 20, 20, 10, 9, 16, 16, 15, 15, 16, 16, 28]);
+  setWidths(wsShift, [24, 14, 20, 20, 10, 9, 16, 16, 15, 15, 17, 16, 16, 30]);
   setHeaderRow(
     wsShift,
     4,
-    ['Penanggung Jawab Laci', 'NIM', 'Masuk Shift (WIB)', 'Tutup Shift (WIB)', 'Status', 'Trx', 'Modal Awal (Rp)', 'Penjualan Cash (Rp)', 'Kas Masuk (Rp)', 'Kas Keluar (Rp)', 'Kas Laci Fisik (Rp)', 'Selisih (Rp)', 'Audit Flags / Catatan'],
+    ['Penanggung Jawab Laci', 'NIM', 'Masuk Shift (WIB)', 'Tutup Shift (WIB)', 'Status', 'Trx', 'Modal Awal (Rp)', 'Penjualan Cash (Rp)', 'Kas Masuk (Rp)', 'Kas Keluar (Rp)', 'Kas Ekspektasi (Rp)', 'Kas Laci Fisik (Rp)', 'Selisih (Rp)', 'Audit Flags / Catatan'],
   );
 
   let shr = 5;
   if (cleanShifts.length === 0) {
-    writeRowValues(wsShift, shr, ['Belum ada shift tercatat pada periode ini', '-', '-', '-', '-', 0, 0, 0, 0, 0, 0, 0, '-']);
+    writeRowValues(wsShift, shr, ['Belum ada shift tercatat pada periode ini', '-', '-', '-', '-', 0, 0, 0, 0, 0, 0, '-', '-', '-']);
     shr += 1;
   } else {
     for (const s of cleanShifts) {
@@ -1037,8 +1094,9 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
         sales.cash,
         mv.cashIn,
         mv.cashOut,
+        { formula: `G${shr}+H${shr}+I${shr}-J${shr}`, result: expectedCash },
         actualVal !== null ? actualVal : '-',
-        diffVal !== null ? diffVal : '-',
+        diffVal !== null ? { formula: `L${shr}-K${shr}`, result: diffVal } : '-',
         flagText,
       ]);
       shr += 1;
@@ -1048,11 +1106,12 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     headerRowIdx: 4,
     firstDataRow: 5,
     lastDataRow: shr - 1,
-    colCount: 13,
+    colCount: 14,
     intCols: [6],
-    rupiahCols: [7, 8, 9, 10, 11, 12],
-    sumCols: [6, 8, 9, 10, 12],
-    sumLabel: 'TOTAL SHIFT',
+    rupiahCols: [7, 8, 9, 10, 11, 12, 13],
+    sumCols: [6, 8, 9, 10],
+    sumLabel: 'TOTAL ARUS KAS',
+    freezeCol: 2,
   });
   rowCounts['Audit Shift & Kas Gerak'] = cleanShifts.length;
 
@@ -1173,10 +1232,11 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     lastDataRow: txLast,
     colCount: 13,
     rupiahCols: [7, 8, 9, 10, 11, 12],
-    sumCols: [7, 8, 9, 10, 11, 12],
+    sumCols: [7, 8, 9, 10, 11],
     sumLabel: 'TOTAL COMPLETED',
     customSumFormula: (_c, ltr) => `SUMIFS(${ltr}5:${ltr}${txLast},F5:F${txLast},"COMPLETED")`,
     sumFilter: { col: 6, equals: 'COMPLETED' },
+    freezeCol: 2,
   });
   rowCounts['Detail Transaksi'] = txList.length;
 
@@ -1235,8 +1295,176 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
   });
   rowCounts['Biaya Operasional'] = expRows.length;
 
+  // ── Sheet 8 & 9: Rekap Gaji Per Shift & Semua Slip Gaji (1 File All-in-One) ──
+  const payrollReport = await computePerShiftPayrollReport(range);
+  const payrollInput = mapPayrollReportToWorkbookInput(payrollReport);
+  appendShiftPayrollRecapSheet(wb, payrollInput, generatedWib);
+  appendAllShiftSlipsSheet(wb, payrollInput, generatedWib);
+  rowCounts['Rekap Gaji Per Shift'] = payrollInput.groups.length;
+  rowCounts['Semua Slip Gaji'] = payrollInput.groups.length;
+
   const buffer = Buffer.from(await wb.xlsx.writeBuffer());
   return { buffer, rowCounts, truncatedSheets };
+}
+
+function mapPayrollReportToWorkbookInput(report: PerShiftPayrollReport): PayrollWorkbookInput {
+  const HARI_SORT: Record<string, number> = {
+    Senin: 1,
+    Selasa: 2,
+    Rabu: 3,
+    Kamis: 4,
+    Jumat: 5,
+  };
+
+  const validShifts = report.shifts.filter((s) => {
+    if (s.hari === 'Sabtu' || s.hari === 'Minggu') return false;
+    if (s.personnelCount === 0 && isExcludedPayrollAccount(s.kasirName, s.kasirNim)) return false;
+    return true;
+  });
+
+  const sessionsByGroup = new Map<string, PayrollSlipSessionInput[]>();
+  const allSessions: PayrollSlipSessionInput[] = [];
+
+  for (const s of validShifts) {
+    const sess: PayrollSlipSessionInput = {
+      shiftId: s.shiftId,
+      tanggal: s.tanggal,
+      hari: s.hari,
+      sesi: s.sesi,
+      clockIn: s.clockIn,
+      clockOut: s.clockOut,
+      kasirName: s.kasirName,
+      txCount: s.txCount,
+      unitsSold: s.unitsSold,
+      omzet: s.omzet,
+      labaKotor: s.labaKotor,
+      modalAwal: s.modalAwal,
+      cashSales: s.cashSales,
+      cashIn: s.cashIn,
+      cashOut: s.cashOut,
+      actualCash: s.actualCash,
+      shortageDeduction: s.shortageDeduction,
+      upahBersih: s.gajiBersih,
+      personnel: s.personnel.map((p) => ({
+        fullName: p.fullName,
+        lateMinutes: p.lateMinutes,
+        isActive: p.isActive,
+        isSubstitute: p.isSubstitute,
+      })),
+    };
+    allSessions.push(sess);
+    const gKey = `${s.hari}-${s.sesi}`;
+    const list = sessionsByGroup.get(gKey) ?? [];
+    list.push(sess);
+    sessionsByGroup.set(gKey, list);
+  }
+
+  const groups: PayrollSlipGroupInput[] = [];
+  for (const [gKey, sessions] of sessionsByGroup.entries()) {
+    sessions.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+    const first = sessions[0]!;
+    const membersMap = new Map<string, PayrollSlipMemberInput>();
+
+    for (const rawShift of validShifts) {
+      if (`${rawShift.hari}-${rawShift.sesi}` !== gKey) continue;
+      for (const p of rawShift.personnel) {
+        if (isExcludedPayrollAccount(p.fullName, p.nim)) continue;
+        const cur = membersMap.get(p.employeeId) ?? {
+          fullName: p.fullName,
+          nim: p.nim,
+          jabatan: p.jabatan,
+          hadir: 0,
+          telatCount: 0,
+          telatMenit: 0,
+          isActive: p.isActive !== false,
+          isSubstitute: Boolean(p.isSubstitute),
+        };
+        cur.isActive = cur.isActive && p.isActive !== false;
+        cur.isSubstitute = cur.isSubstitute || Boolean(p.isSubstitute);
+        cur.hadir += 1;
+        if (p.lateMinutes > 0) {
+          cur.telatCount += 1;
+          cur.telatMenit += p.lateMinutes;
+        }
+        membersMap.set(p.employeeId, cur);
+      }
+    }
+
+    const members = Array.from(membersMap.values()).sort(
+      (a, b) => b.hadir - a.hadir || a.fullName.localeCompare(b.fullName),
+    );
+    if (members.length === 0) continue;
+
+    groups.push({
+      groupKey: gKey,
+      hari: first.hari,
+      sesi: first.sesi,
+      waktuLabel: first.sesi === 'Pagi' ? '07:30–11:30' : '11:30–15:00',
+      totalShiftCount: sessions.length,
+      totalTx: sessions.reduce((acc, x) => acc + x.txCount, 0),
+      totalUnitsSold: sessions.reduce((acc, x) => acc + x.unitsSold, 0),
+      totalOmzet: sessions.reduce((acc, x) => acc + x.omzet, 0),
+      totalLabaKotor: sessions.reduce((acc, x) => acc + x.labaKotor, 0),
+      totalShortageDeduction: sessions.reduce((acc, x) => acc + x.shortageDeduction, 0),
+      upahBersih: sessions.reduce((acc, x) => acc + x.upahBersih, 0),
+      members,
+      sessions,
+    });
+  }
+
+  groups.sort((a, b) => {
+    const hDiff = (HARI_SORT[a.hari] ?? 99) - (HARI_SORT[b.hari] ?? 99);
+    if (hDiff !== 0) return hDiff;
+    return a.sesi === 'Pagi' ? -1 : 1;
+  });
+
+  return {
+    range: {
+      startDate: report.range.startDate,
+      endDate: report.range.endDate,
+      label: report.range.label,
+    },
+    grandTotal: {
+      txCount: report.grandTotal.txCount,
+      omzet: report.grandTotal.omzet,
+      labaKotor: report.grandTotal.labaKotor,
+      biayaOperasional: report.grandTotal.biayaOperasional,
+      labaOperasionalBersih: report.grandTotal.labaOperasionalBersih,
+      poolGaji: report.grandTotal.poolGaji,
+      labaBersihToko: report.grandTotal.labaBersihToko,
+      totalShortageDeduction: report.grandTotal.totalShortageDeduction,
+      totalDistributed: report.grandTotal.totalDistributed,
+      sisaPool: report.grandTotal.sisaPool,
+    },
+    groups,
+    shifts: allSessions,
+  };
+}
+
+/**
+ * Workbook 4-Sheet Khusus Penggajian & Semua Slip Gaji Per Shift (1 File Excel Siap Cetak A4)
+ */
+export async function buildPayrollSlipsWorkbook(range: ReportRange): Promise<ExportWorkbookResult> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Smartkasir Perwira — Penggajian Shift UKM Wiramart UNPERBA';
+  wb.created = new Date();
+  wb.calcProperties.fullCalcOnLoad = true;
+
+  const generatedWib = fmtWibDateTime(new Date());
+  const payrollReport = await computePerShiftPayrollReport(range);
+  const input = mapPayrollReportToWorkbookInput(payrollReport);
+
+  appendFullPayrollWorkbookSheets(wb, input, generatedWib);
+
+  const rowCounts: Record<string, number> = {
+    'Ringkasan Bagi Hasil': 10,
+    'Rekap Gaji Per Shift': input.groups.length,
+    'Semua Slip Gaji': input.groups.length,
+    'Log Pertemuan & Audit Kas': input.shifts.length,
+  };
+
+  const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+  return { buffer, rowCounts, truncatedSheets: [] };
 }
 
 // =============================================================
@@ -1258,13 +1486,16 @@ export async function buildBackupWorkbook(params: {
   const truncatedSheets: string[] = [];
   const generatedWib = fmtWibDateTime(new Date());
 
-  const wsCover = wb.addWorksheet('INFO & Ringkasan');
+  const wsCover = wb.addWorksheet('INFO & Ringkasan', {
+    views: [{ state: 'frozen', ySplit: 2, showGridLines: true }],
+  });
   addBannerBlock(
     wsCover,
     `BACKUP & ARSIP DATA — ${type.toUpperCase()} — SMARTKASIR PERWIRA`,
     `Periode Filter: ${range ? `${range.label} (${range.startDate} s/d ${range.endDate} WIB)` : 'Semua Waktu'} | Diekspor: ${generatedWib} WIB`,
     3,
   );
+  wsCover.pageSetup = { ...wsCover.pageSetup, printTitlesRow: '1:2' };
   setWidths(wsCover, [34, 24, 44]);
 
   const txTimeWhere = range
@@ -1376,10 +1607,11 @@ export async function buildBackupWorkbook(params: {
       lastDataRow: lastRow,
       colCount: 11,
       rupiahCols: [6, 7, 8, 9, 10],
-      sumCols: [6, 7, 8, 9, 10],
+      sumCols: [6, 7, 8],
       sumLabel: 'TOTAL COMPLETED',
       customSumFormula: (_c, ltr) => `SUMIFS(${ltr}5:${ltr}${lastRow},E5:E${lastRow},"COMPLETED")`,
       sumFilter: { col: 5, equals: 'COMPLETED' },
+      freezeCol: 2,
     });
     rowCounts['Transaksi'] = rows.length;
 
@@ -1456,6 +1688,7 @@ export async function buildBackupWorkbook(params: {
       sumLabel: 'TOTAL COMPLETED',
       customSumFormula: (_c, ltr) => `SUMIFS(${ltr}5:${ltr}${iLast},D5:D${iLast},"COMPLETED")`,
       sumFilter: { col: 4, equals: 'COMPLETED' },
+      freezeCol: 2,
     });
     rowCounts['Detail Item Transaksi'] = itemRows.length;
   }
@@ -1533,6 +1766,7 @@ export async function buildBackupWorkbook(params: {
       pctCols: [6],
       sumCols: [7, 9, 10],
       sumLabel: 'TOTAL STOK & ASET',
+      freezeCol: 1,
     });
     rowCounts['Produk'] = pRows.length;
   }
@@ -1595,6 +1829,7 @@ export async function buildBackupWorkbook(params: {
       firstDataRow: 5,
       lastDataRow: er - 1,
       colCount: 8,
+      freezeCol: 1,
     });
     rowCounts['Karyawan'] = eRows.length;
   }
@@ -1642,7 +1877,7 @@ export async function buildBackupWorkbook(params: {
 
     let sr = 5;
     if (sRows.length === 0) {
-      writeRowValues(wsShift, sr, ['Belum ada shift pada periode ini', '-', '-', '-', '-', 0, 0, 0, '-']);
+      writeRowValues(wsShift, sr, ['Belum ada shift pada periode ini', '-', '-', '-', '-', 0, '-', '-', '-']);
       sr += 1;
     } else {
       for (const s of sRows) {
@@ -1653,8 +1888,8 @@ export async function buildBackupWorkbook(params: {
           s.clockOut ? fmtWibDateTime(s.clockOut) : 'Masih Aktif',
           s.status,
           s.modalAwal !== null && s.modalAwal !== undefined ? toNum(s.modalAwal) : 100_000,
-          s.actualCash !== null ? toNum(s.actualCash) : 0,
-          s.serahTerimaDiff !== null ? toNum(s.serahTerimaDiff) : 0,
+          s.actualCash !== null ? toNum(s.actualCash) : '-',
+          s.serahTerimaDiff !== null ? toNum(s.serahTerimaDiff) : '-',
           [s.auditFlags, s.notes].filter(Boolean).join(' | '),
         ]);
         sr += 1;
@@ -1666,8 +1901,7 @@ export async function buildBackupWorkbook(params: {
       lastDataRow: sr - 1,
       colCount: 9,
       rupiahCols: [6, 7, 8],
-      sumCols: [8],
-      sumLabel: 'TOTAL SHIFT',
+      freezeCol: 2,
     });
     rowCounts['Histori Shift'] = sRows.length;
 
@@ -1734,6 +1968,7 @@ export async function buildBackupWorkbook(params: {
       intCols: [3, 4, 5],
       sumCols: [5],
       sumLabel: 'TOTAL SELISIH',
+      freezeCol: 2,
     });
     rowCounts['Penyesuaian Stok'] = aRows.length;
   }

@@ -256,6 +256,7 @@ export function applySheetLayout(
     orientation?: 'landscape' | 'portrait';
     fitToWidth?: number;
     fitToHeight?: number;
+    printTitlesRow?: string;
   } = {},
 ): void {
   const {
@@ -265,6 +266,7 @@ export function applySheetLayout(
     orientation = 'landscape',
     fitToWidth = 1,
     fitToHeight = 0,
+    printTitlesRow,
   } = options;
 
   if (freezeRow !== undefined || freezeCol !== undefined) {
@@ -284,12 +286,16 @@ export function applySheetLayout(
     ws.autoFilter = autoFilter;
   }
 
+  const resolvedPrintTitles =
+    printTitlesRow ?? (freezeRow !== undefined && freezeRow > 0 ? `1:${freezeRow}` : undefined);
+
   ws.pageSetup = {
     paperSize: 9, // A4
     orientation,
     fitToPage: true,
     fitToWidth,
     fitToHeight,
+    ...(resolvedPrintTitles ? { printTitlesRow: resolvedPrintTitles } : {}),
     margins: {
       left: 0.35,
       right: 0.35,
@@ -512,11 +518,13 @@ export async function exportSelectedRowsToExcel<T>(
     });
   }
 
+  const filterEndRow = dataStartRow + rows.length - 1;
   applySheetLayout(ws, {
     freezeRow: 4,
+    freezeCol: totalCols >= 8 ? 2 : 0,
     autoFilter: {
       from: { row: 4, column: 1 },
-      to: { row: 4, column: totalCols },
+      to: { row: filterEndRow, column: totalCols },
     },
     orientation: totalCols >= 6 ? 'landscape' : 'portrait',
   });

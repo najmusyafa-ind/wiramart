@@ -345,6 +345,7 @@ export default function LaporanPage() {
   } | null>(null);
 
   const [exportLoading, setExportLoading] = useState(false);
+  const [exportPayrollLoading, setExportPayrollLoading] = useState(false);
   const [exportHarianLoading, setExportHarianLoading] = useState(false);
   const [exportNotice, setExportNotice] = useState('');
   const [voidTarget, setVoidTarget] = useState<RecentTransaction | null>(null);
@@ -523,7 +524,7 @@ export default function LaporanPage() {
     }
   }
 
-  // ── Export Excel Multi-Sheet Lengkap (7 Sheet dari Server) ────
+  // ── Export Excel Lengkap 9-Sheet (Keuangan + Gaji + Semua Slip) ──
   async function handleExport() {
     if (!data) return;
     setExportLoading(true);
@@ -531,12 +532,29 @@ export default function LaporanPage() {
       const slug = useCustomDates ? `${appliedFrom}_sd_${appliedTo}` : period;
       await downloadServerExcel(
         `/api/admin/export?type=sales_report&${queryString}`,
-        `laporan-penjualan-lengkap-${slug}-${todayWibSlug()}.xlsx`,
+        `laporan-keuangan-dan-gaji-wiramart-${slug}-${todayWibSlug()}.xlsx`,
       );
     } catch {
       setExportNotice('Terjadi kesalahan koneksi saat mengunduh laporan multi-sheet.');
     } finally {
       setExportLoading(false);
+    }
+  }
+
+  // ── Export Excel Khusus Penggajian & Semua Slip Gaji (4 Sheet) ──
+  async function handleExportPayrollSlips() {
+    if (!data) return;
+    setExportPayrollLoading(true);
+    try {
+      const slug = useCustomDates ? `${appliedFrom}_sd_${appliedTo}` : period;
+      await downloadServerExcel(
+        `/api/admin/export?type=payroll_slips&${queryString}`,
+        `payroll-dan-slip-gaji-wiramart-${slug}-${todayWibSlug()}.xlsx`,
+      );
+    } catch {
+      setExportNotice('Terjadi kesalahan koneksi saat mengunduh Excel Gaji & Slip.');
+    } finally {
+      setExportPayrollLoading(false);
     }
   }
 
@@ -724,7 +742,36 @@ export default function LaporanPage() {
                 >
                   {exportLoading
                     ? <><Loader2 size={13} className="spin-icon" /> Mengunduh...</>
-                    : 'Excel Lengkap (Multi-Sheet)'}
+                    : 'Excel Lengkap (9 Sheet + Slip)'}
+                </button>
+                <button
+                  id={`${uid}-export-payroll`}
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById(`${uid}-export-menu`);
+                    if (el) el.style.display = 'none';
+                    handleExportPayrollSlips();
+                  }}
+                  disabled={!data || exportPayrollLoading}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: !data || exportPayrollLoading ? '#f1f5f9' : '#f8fafc',
+                    color: !data || exportPayrollLoading ? '#94a3b8' : '#0f172a',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: !data || exportPayrollLoading ? 'not-allowed' : 'pointer',
+                    textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  {exportPayrollLoading
+                    ? <><Loader2 size={13} className="spin-icon" /> Mengunduh...</>
+                    : 'Excel Gaji & Semua Slip (4 Sheet)'}
                 </button>
               </div>
             </div>

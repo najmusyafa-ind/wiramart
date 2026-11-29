@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────
-type ExportType = 'sales_report' | 'full' | 'transactions' | 'products' | 'employees';
+type ExportType = 'sales_report' | 'payroll_slips' | 'full' | 'transactions' | 'products' | 'employees';
 type ExportPeriodPreset =
   | 'daily'
   | 'weekly'
@@ -62,8 +62,8 @@ const PERIOD_PRESETS: readonly PresetOption[] = [
 const EXPORT_OPTIONS: ExportOption[] = [
   {
     type: 'sales_report',
-    label: 'Laporan Penjualan & Keuangan',
-    desc: 'Laporan hasil lengkap siap cetak: ringkasan omzet, HPP, laba kotor/bersih, bagi hasil 50-50, rekap bulanan/harian, per-kasir & per-jam, produk terlaris, audit shift, detail transaksi, serta biaya operasional dengan formula =SUM().',
+    label: 'Laporan Lengkap + Gaji & Semua Slip (9 Sheet)',
+    desc: '1 file Excel utuh untuk tutup bulan & gajian: ringkasan omzet, HPP, laba kotor/bersih, bagi hasil 50-50, rekap bulanan/harian, per-kasir & per-jam, produk terlaris, audit kas shift, detail transaksi, biaya operasional, rekap gaji per shift, dan semua slip gaji siap cetak A4.',
     icon: <BarChart3 size={22} />,
     color: 'hsl(152 68% 36%)',
     sheets: [
@@ -74,9 +74,26 @@ const EXPORT_OPTIONS: ExportOption[] = [
       'Audit Shift & Kas Gerak',
       'Detail Transaksi',
       'Biaya Operasional',
+      'Rekap Gaji Per Shift',
+      'Semua Slip Gaji',
     ],
     featured: true,
-    badgeText: 'Utama · Siap Lapor',
+    badgeText: '1 File Lengkap · Siap Gajian',
+    supportsPeriod: true,
+  },
+  {
+    type: 'payroll_slips',
+    label: 'Penggajian & Semua Slip Gaji Shift (4 Sheet)',
+    desc: '1 file Excel khusus gajian mahasiswa: ringkasan bagi hasil 50:50, rekap gaji utuh per kelompok shift, semua slip gaji siap cetak A4 per halaman (page-break otomatis), serta log pertemuan & audit kas laci.',
+    icon: <FileText size={22} />,
+    color: 'hsl(150 60% 24%)',
+    sheets: [
+      'Ringkasan Bagi Hasil',
+      'Rekap Gaji Per Shift',
+      'Semua Slip Gaji',
+      'Log Pertemuan & Audit Kas',
+    ],
+    badgeText: 'Khusus Payroll',
     supportsPeriod: true,
   },
   {

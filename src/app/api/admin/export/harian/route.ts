@@ -198,9 +198,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     wb.calcProperties.fullCalcOnLoad = true;
 
     const ws = wb.addWorksheet('Skema Harian Wiramart', {
-      views: [{ showGridLines: true }],
+      views: [{ state: 'frozen', ySplit: 3, showGridLines: true }],
     });
-    applyServerPageSetup(ws, 'landscape');
+    applyServerPageSetup(ws, 'landscape', '1:3');
 
     // Kolom lebar (B sampai L, dengan kolom A sebagai margin cetak kecil)
     ws.columns = [

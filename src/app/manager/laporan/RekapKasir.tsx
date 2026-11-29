@@ -585,7 +585,8 @@ export default function RekapKasir() {
 
       applySheetLayout(ws, {
         freezeRow: 4,
-        autoFilter: { from: { row: 4, column: 1 }, to: { row: 4, column: kasirCols.length } },
+        freezeCol: 2,
+        autoFilter: { from: { row: 4, column: 1 }, to: { row: dataEnd, column: kasirCols.length } },
         orientation: 'landscape',
       });
 
@@ -713,7 +714,8 @@ export default function RekapKasir() {
 
         applySheetLayout(wsH, {
           freezeRow: 4,
-          autoFilter: { from: { row: 4, column: 1 }, to: { row: 4, column: hourCols.length } },
+          freezeCol: 1,
+          autoFilter: { from: { row: 4, column: 1 }, to: { row: hEnd, column: hourCols.length } },
           orientation: 'landscape',
         });
       }

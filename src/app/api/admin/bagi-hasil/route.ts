@@ -20,6 +20,7 @@ import {
   KETUA_UMKM_DUPLICATE_ID,
   extractRoleFromNotes,
   computePersonnelWeight,
+  VALID_PERIOD_KEYS,
   type PeriodKey,
 } from '@/lib/finance/report';
 import { resolveShiftSessionsBatch } from '@/lib/services/activeShiftService';
@@ -27,7 +28,7 @@ import { resolveShiftSessionsBatch } from '@/lib/services/activeShiftService';
 export const runtime = 'nodejs';
 
 const BagiHasilQuerySchema = z.object({
-  period: z.enum(['daily', 'weekly', 'monthly', 'all']).optional(),
+  period: z.enum(VALID_PERIOD_KEYS as unknown as [PeriodKey, ...PeriodKey[]]).optional(),
   dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal YYYY-MM-DD').optional(),
   dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal YYYY-MM-DD').optional(),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal YYYY-MM-DD').optional(),

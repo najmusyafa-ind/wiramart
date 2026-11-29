@@ -22,6 +22,7 @@ import {
 } from '@/lib/finance/report';
 import {
   buildBackupWorkbook,
+  buildPayrollSlipsWorkbook,
   buildSalesReportWorkbook,
   EXPORT_MAX_ROWS,
   type BackupExportType,
@@ -30,9 +31,10 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type ExportType = 'sales_report' | BackupExportType;
+type ExportType = 'sales_report' | 'payroll_slips' | BackupExportType;
 const VALID_TYPES: readonly ExportType[] = [
   'sales_report',
+  'payroll_slips',
   'full',
   'transactions',
   'products',
@@ -49,7 +51,10 @@ function buildFilename(type: ExportType, range: ReportRange | null, todayWibStr:
     : 'semua';
 
   if (type === 'sales_report') {
-    return `laporan-penjualan-wiramart-${periodSlug}-${todayWibStr}.xlsx`;
+    return `laporan-keuangan-dan-gaji-wiramart-${periodSlug}-${todayWibStr}.xlsx`;
+  }
+  if (type === 'payroll_slips') {
+    return `payroll-dan-slip-gaji-wiramart-${periodSlug}-${todayWibStr}.xlsx`;
   }
   return `backup-smartkasir-${type}-${periodSlug}-${todayWibStr}.xlsx`;
 }
@@ -84,14 +89,16 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     let range: ReportRange | null = null;
     if (hasFilter) {
       range = resolveReportRange({ period: periodKey, dateFrom, dateTo });
-    } else if (rawType === 'sales_report') {
+    } else if (rawType === 'sales_report' || rawType === 'payroll_slips') {
       range = resolveReportRange({ period: 'monthly' });
     }
 
     const result =
       rawType === 'sales_report'
         ? await buildSalesReportWorkbook(range!)
-        : await buildBackupWorkbook({ type: rawType, range });
+        : rawType === 'payroll_slips'
+          ? await buildPayrollSlipsWorkbook(range!)
+          : await buildBackupWorkbook({ type: rawType, range });
 
     const todayWibStr = wibToday();
     const filename = buildFilename(rawType, range, todayWibStr);
