@@ -197,13 +197,24 @@ export const swapRequestLimiter = createRateLimiter(
 );
 
 /**
- * Submit Draft Penerimaan Barang: 10 submit / 24 jam / per employee
+ * Submit Draft Penerimaan Barang: 30 submit / 24 jam / per employee
  * Mencegah spam pembuatan draft barang masuk yang belum siap atau flood attack.
  */
 export const stockSubmitLimiter = createRateLimiter(
   'stock:submit',
-  10,
+  30,
   24 * 60 * 60 * 1000, // 24 jam
+);
+
+/**
+ * Input Produk Baru di Gudang: 200 produk / 1 jam / per employee
+ * Cukup lega saat kedatangan banyak varian produk baru dari supplier sekaligus,
+ * namun tetap melindungi dari automated loop / bot flood.
+ */
+export const newProductInputLimiter = createRateLimiter(
+  'gudang:newprod',
+  200,
+  60 * 60 * 1000, // 1 jam
 );
 
 /**

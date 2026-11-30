@@ -10,7 +10,7 @@ import {
   proposeNewProductByWarehouse,
   ProposeNewProductSchema,
 } from '@/lib/services/stockReceiveService';
-import { stockSubmitLimiter } from '@/lib/utils/rate-limit';
+import { newProductInputLimiter } from '@/lib/utils/rate-limit';
 import { AppError } from '@/lib/utils/helpers';
 import { ZodError } from 'zod';
 
@@ -23,11 +23,13 @@ export async function POST(req: NextRequest) {
   }
 
   // Petugas Gudang, Admin Shift, & Manager berwenang menambah produk baru langsung (saling backup).
+  // Cek kuota anti-flood (200/jam) tanpa langsung memotong kuota bila validasi form gagal.
+  const rateKey = `newprod:${payload.sub}`;
   if (payload.role === 'employee') {
-    const rateLimit = stockSubmitLimiter.check(`newprod:${payload.sub}`, true);
-    if (!rateLimit.allowed) {
+    const preCheck = newProductInputLimiter.check(rateKey, false);
+    if (!preCheck.allowed) {
       return apiError(
-        `Batas input produk baru harian tercapai. Coba lagi dalam ${Math.ceil(rateLimit.retryAfterSeconds / 60)} menit.`,
+        `Terlalu banyak input produk baru dalam 1 jam terakhir. Coba lagi dalam ${Math.max(1, Math.ceil(preCheck.retryAfterSeconds / 60))} menit.`,
         429,
       );
     }
@@ -36,6 +38,15 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const validated = ProposeNewProductSchema.parse(body);
+    if (payload.role === 'employee') {
+      const rateLimit = newProductInputLimiter.check(rateKey, true);
+      if (!rateLimit.allowed) {
+        return apiError(
+          `Terlalu banyak input produk baru dalam 1 jam terakhir. Coba lagi dalam ${Math.max(1, Math.ceil(rateLimit.retryAfterSeconds / 60))} menit.`,
+          429,
+        );
+      }
+    }
     const result = await proposeNewProductByWarehouse(payload.sub, validated, payload.role);
     return apiOk(
       {
