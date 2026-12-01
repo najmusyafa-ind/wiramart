@@ -138,8 +138,13 @@ const restockSchema = z.object({
   qtyAdd: z.number().int().min(1, 'Jumlah restock minimal 1').max(100_000, 'Maksimal 100.000'),
   bonusQty: z.number().int().min(0, 'Qty bonus tidak boleh negatif').max(100_000).optional().default(0),
   expiryDate: z
-    .string({ message: 'Tanggal kedaluwarsa wajib diisi untuk semua barang masuk' })
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal kedaluwarsa harus YYYY-MM-DD'),
+    .union([
+      z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal kedaluwarsa harus YYYY-MM-DD'),
+      z.literal(''),
+      z.null(),
+    ])
+    .optional()
+    .transform((v) => (v && v.trim() !== '' ? v.trim() : null)),
   batchCode: z.string().max(50).optional().nullable(),
   notes: z.string().max(255).optional().nullable(),
   confirmDuplicate: z.boolean().optional().default(false),
@@ -193,7 +198,7 @@ export async function POST(req: NextRequest) {
   }
 
   const todayStr = getTodayWib();
-  if (parsed.data.expiryDate < todayStr) {
+  if (parsed.data.expiryDate && parsed.data.expiryDate < todayStr) {
     return apiError(
       `Tanggal kedaluwarsa (${parsed.data.expiryDate}) sudah terlewat. Tidak dapat menerima barang kedaluwarsa.`,
       422,

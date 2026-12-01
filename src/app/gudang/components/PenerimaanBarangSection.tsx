@@ -6,6 +6,7 @@
 // =============================================================
 
 import { useState, useEffect, useId, useRef } from 'react';
+import { requiresExpiryDate } from '@/lib/utils/expiryPolicy';
 import {
   Truck,
   Plus,
@@ -697,11 +698,22 @@ export default function PenerimaanBarangSection({
         setFormError(`Item #${index + 1} (${it.productName}): Kode batch wajib diisi.`);
         return;
       }
-      if (!it.expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(it.expiryDate)) {
-        setFormError(`Item #${index + 1} (${it.productName}): Tanggal kedaluwarsa (Expired Date) wajib diisi untuk semua barang masuk.`);
+      const prodMeta = productsList.find((p) => p.id === it.productId);
+      const mustExpire = requiresExpiryDate({
+        categoryName: prodMeta?.categoryName,
+        isPerishable: prodMeta?.isPerishable,
+      });
+      if (mustExpire && (!it.expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(it.expiryDate))) {
+        setFormError(
+          `Item #${index + 1} (${it.productName}): Tanggal kedaluwarsa wajib diisi untuk kategori ${prodMeta?.categoryName || 'Konsumsi'}.`,
+        );
         return;
       }
-      if (it.expiryDate < getTodayWibStr()) {
+      if (it.expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(it.expiryDate)) {
+        setFormError(`Item #${index + 1} (${it.productName}): Format tanggal kedaluwarsa tidak valid.`);
+        return;
+      }
+      if (it.expiryDate && it.expiryDate < getTodayWibStr()) {
         setFormError(`Item #${index + 1} (${it.productName}): Tanggal kedaluwarsa (${it.expiryDate}) sudah terlewat.`);
         return;
       }
@@ -721,7 +733,7 @@ export default function PenerimaanBarangSection({
           batchCode: it.batchCode.trim(),
           qty: Number(it.qty),
           costPrice: Number(it.costPrice),
-          expiryDate: it.expiryDate || undefined,
+          expiryDate: it.expiryDate || null,
           conditionNote: it.conditionNote?.trim() || undefined,
         })),
       };
@@ -2617,56 +2629,89 @@ export default function PenerimaanBarangSection({
                             />
                           </div>
 
-                          <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                              <label style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 700 }}>
-                                Tanggal Expired <span style={{ color: '#ef4444' }}>*Wajib</span>
-                              </label>
-                              <div style={{ display: 'inline-flex', gap: 3 }}>
-                                {[
-                                  { d: 0, label: 'Hari Ini' },
-                                  { d: 1, label: '+1h' },
-                                  { d: 7, label: '+7h' },
-                                  { d: 30, label: '+30h' },
-                                ].map(({ d, label }) => (
-                                  <button
-                                    key={d}
-                                    type="button"
-                                    onClick={() => handleUpdateItem(idx, 'expiryDate', addDaysToToday(d))}
-                                    style={{
-                                      border: '1px solid #cbd5e1',
-                                      background: '#f8fafc',
-                                      color: '#475569',
-                                      fontSize: '0.62rem',
-                                      fontWeight: 700,
-                                      padding: '1px 4px',
-                                      borderRadius: 4,
-                                      cursor: 'pointer',
-                                    }}
-                                    title={d === 0 ? 'Isi tanggal hari ini (H+0)' : `Isi otomatis +${d} hari dari hari ini`}
-                                  >
-                                    {label}
-                                  </button>
-                                ))}
+                          {(() => {
+                            const prodMeta = productsList.find((p) => p.id === it.productId);
+                            const itemMustExpire = requiresExpiryDate({
+                              categoryName: prodMeta?.categoryName,
+                              isPerishable: prodMeta?.isPerishable,
+                            });
+                            return (
+                              <div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                                  <label style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 700 }}>
+                                    Tanggal Expired{' '}
+                                    {itemMustExpire ? (
+                                      <span style={{ color: '#ef4444' }}>*Wajib</span>
+                                    ) : (
+                                      <span style={{ color: '#0f766e' }}>(Opsional)</span>
+                                    )}
+                                  </label>
+                                  <div style={{ display: 'inline-flex', gap: 3 }}>
+                                    {!itemMustExpire && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleUpdateItem(idx, 'expiryDate', '')}
+                                        style={{
+                                          border: !it.expiryDate ? '1px solid #0f766e' : '1px solid #cbd5e1',
+                                          background: !it.expiryDate ? '#f0fdfa' : '#f8fafc',
+                                          color: !it.expiryDate ? '#0f766e' : '#475569',
+                                          fontSize: '0.62rem',
+                                          fontWeight: 700,
+                                          padding: '1px 4px',
+                                          borderRadius: 4,
+                                          cursor: 'pointer',
+                                        }}
+                                        title="Kosongkan tanggal expired untuk barang non-konsumsi"
+                                      >
+                                        Tanpa ED
+                                      </button>
+                                    )}
+                                    {[
+                                      { d: 0, label: 'Hari Ini' },
+                                      { d: 1, label: '+1h' },
+                                      { d: 7, label: '+7h' },
+                                      { d: 30, label: '+30h' },
+                                    ].map(({ d, label }) => (
+                                      <button
+                                        key={d}
+                                        type="button"
+                                        onClick={() => handleUpdateItem(idx, 'expiryDate', addDaysToToday(d))}
+                                        style={{
+                                          border: '1px solid #cbd5e1',
+                                          background: '#f8fafc',
+                                          color: '#475569',
+                                          fontSize: '0.62rem',
+                                          fontWeight: 700,
+                                          padding: '1px 4px',
+                                          borderRadius: 4,
+                                          cursor: 'pointer',
+                                        }}
+                                        title={d === 0 ? 'Isi tanggal hari ini (H+0)' : `Isi otomatis +${d} hari dari hari ini`}
+                                      >
+                                        {label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                <input
+                                  type="date"
+                                  required={itemMustExpire}
+                                  min={getTodayWibStr()}
+                                  value={it.expiryDate || ''}
+                                  onChange={(e) => handleUpdateItem(idx, 'expiryDate', e.target.value)}
+                                  style={{
+                                    width: '100%',
+                                    minHeight: 44,
+                                    padding: '8px 10px',
+                                    borderRadius: 6,
+                                    border: itemMustExpire && !it.expiryDate ? '1.5px solid #ef4444' : '1px solid #cbd5e1',
+                                    fontSize: 'var(--text-base)',
+                                    boxSizing: 'border-box',
+                                  }}
+                                />
                               </div>
-                            </div>
-                            <input
-                              type="date"
-                              required
-                              min={getTodayWibStr()}
-                              value={it.expiryDate || ''}
-                              onChange={(e) => handleUpdateItem(idx, 'expiryDate', e.target.value)}
-                              style={{
-                                width: '100%',
-                                minHeight: 44,
-                                padding: '8px 10px',
-                                borderRadius: 6,
-                                border: !it.expiryDate ? '1.5px solid #ef4444' : '1px solid #cbd5e1',
-                                fontSize: 'var(--text-base)',
-                                boxSizing: 'border-box',
-                              }}
-                            />
-                          </div>
+                            );
+                          })()}
 
                           <div>
                             <label style={{ display: 'block', fontSize: '0.7rem', color: '#64748b', marginBottom: 2 }}>

@@ -32,6 +32,11 @@ import {
   filterSweepablePerishableProducts,
   isBatchProtectedForToday,
 } from '@/lib/services/perishableSweepService';
+import {
+  canSkipExpiryForCategory,
+  requiresExpiryDate,
+} from '@/lib/utils/expiryPolicy';
+import { ProposeNewProductSchema } from '@/lib/services/stockReceiveService';
 
 const dbUrl = process.env.DATABASE_URL || '';
 if (!dbUrl) {
@@ -546,5 +551,36 @@ describe('3. Public Schema v4.4, RLS Security, Index & Delivery Buckets (Read-On
     assert.equal(majorShortage.statusLaci, 'SHORTAGE');
     assert.equal(majorShortage.discrepancyTier, 'MERAH');
     assert.equal(majorShortage.harianAuditLabel, 'KURANG');
+  });
+
+  it('Invariant #18: Kebijakan Tanggal Kedaluwarsa (expiryPolicy) — konsumsi & obat WAJIB, non-kuliner/ATK opsional, fail-closed', () => {
+    // Konsumsi & obat wajib memiliki tanggal kedaluwarsa (tidak boleh skip)
+    for (const mandatory of ['Makanan', 'Minuman', 'Jajanan', 'Obat & Kesehatan', 'Obat Harian', '', null, undefined, 'Kategori Asing']) {
+      assert.equal(canSkipExpiryForCategory(mandatory), false, `Kategori "${String(mandatory)}" harus fail-closed wajib expired`);
+      assert.equal(requiresExpiryDate({ categoryName: mandatory, isPerishable: false }), true);
+    }
+
+    // Non-kuliner & ATK diperbolehkan tanpa tanggal kedaluwarsa kecuali ditandai isPerishable
+    for (const optional of ['ATK & Perlengkapan', 'Non Kuliner & Harian', 'Lainnya']) {
+      assert.equal(canSkipExpiryForCategory(optional), true, `Kategori "${optional}" harus boleh tanpa expired`);
+      assert.equal(requiresExpiryDate({ categoryName: optional, isPerishable: false }), false);
+      assert.equal(requiresExpiryDate({ categoryName: optional, isPerishable: true }), true);
+    }
+
+    // Skema Zod ProposeNewProductSchema menerima null / string kosong -> ternormalisasi null, dan menolak format salah
+    const basePayload = {
+      name: 'Dompet Kanvas Kampus',
+      categoryId: '11111111-1111-4111-8111-111111111111',
+      costPrice: 15000,
+      sellingPrice: 25000,
+      initialQty: 5,
+    };
+    const parsedNull = ProposeNewProductSchema.parse({ ...basePayload, expiryDate: null });
+    assert.equal(parsedNull.expiryDate, null);
+    const parsedEmpty = ProposeNewProductSchema.parse({ ...basePayload, expiryDate: '' });
+    assert.equal(parsedEmpty.expiryDate, null);
+    const parsedValidDate = ProposeNewProductSchema.parse({ ...basePayload, expiryDate: '2027-04-29' });
+    assert.equal(parsedValidDate.expiryDate, '2027-04-29');
+    assert.equal(ProposeNewProductSchema.safeParse({ ...basePayload, expiryDate: '29/04/2027' }).success, false);
   });
 });

@@ -39,6 +39,7 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import { AppError, getTodayWib, getOffsetDateWib } from '@/lib/utils/helpers';
+import { requiresExpiryDate } from '@/lib/utils/expiryPolicy';
 import { getLowStockThreshold } from '@/lib/services/operationalSettingsService';
 
 export const DUPLICATE_RESTOCK_WINDOW_MS = 30_000;
@@ -56,7 +57,8 @@ export function isWithinDuplicateRestockWindow(params: {
   return elapsed >= 0 && elapsed <= windowMs;
 }
 
-function deriveExpiryClass(expiryDateStr: string): ExpiryClass {
+function deriveExpiryClass(expiryDateStr: string | null | undefined): ExpiryClass {
+  if (!expiryDateStr) return 'PANJANG';
   const todayStr = getTodayWib();
   const today = new Date(`${todayStr}T00:00:00Z`);
   const exp = new Date(`${expiryDateStr}T00:00:00Z`);
@@ -620,11 +622,13 @@ export async function restockProductByWarehouse(
     batchCode?.trim() || `IN-${todayCompact}-${randomInt(1000, 10000)}`;
   const cleanExpiryDate = expiryDate?.trim() || null;
   const todayStrWib = getTodayWib(nowWib);
-  if (!cleanExpiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(cleanExpiryDate)) {
-    throw new Error('Tanggal kedaluwarsa (Expired Date) wajib diisi untuk semua barang masuk (termasuk makanan harian).');
-  }
-  if (cleanExpiryDate < todayStrWib) {
-    throw new Error(`Tanggal kedaluwarsa (${cleanExpiryDate}) sudah terlewat. Tidak dapat menerima barang kedaluwarsa.`);
+  if (cleanExpiryDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanExpiryDate)) {
+      throw new Error('Format tanggal kedaluwarsa harus YYYY-MM-DD.');
+    }
+    if (cleanExpiryDate < todayStrWib) {
+      throw new Error(`Tanggal kedaluwarsa (${cleanExpiryDate}) sudah terlewat. Tidak dapat menerima barang kedaluwarsa.`);
+    }
   }
   const computedExpiryClass = deriveExpiryClass(cleanExpiryDate);
 
@@ -635,12 +639,14 @@ export async function restockProductByWarehouse(
   let createdBatchId: string | undefined;
   let createdAdjId = '';
 
-  // 3. Transaksi ACID: Lock Produk -> Update Stok -> Insert Batch -> Audit Log
+  // 3. Transaksi ACID: Lock Produk -> Validasi Kebijakan Expired -> Update Stok -> Insert Batch -> Audit Log
   await db.transaction(async (tx) => {
     const [lockedProduct] = await tx
       .select({
         id: products.id,
         name: products.name,
+        categoryId: products.categoryId,
+        isPerishable: products.isPerishable,
         stockQty: products.stockQty,
         costPrice: products.costPrice,
         unit: products.unit,
@@ -654,6 +660,26 @@ export async function restockProductByWarehouse(
 
     if (!lockedProduct || !lockedProduct.isActive || lockedProduct.deletedAt) {
       throw new Error('Produk tidak ditemukan, nonaktif, atau telah dihapus.');
+    }
+
+    const [catRow] = await tx
+      .select({ name: categories.name })
+      .from(categories)
+      .where(eq(categories.id, lockedProduct.categoryId))
+      .limit(1);
+
+    if (
+      requiresExpiryDate({
+        categoryName: catRow?.name,
+        isPerishable: lockedProduct.isPerishable,
+      }) &&
+      !cleanExpiryDate
+    ) {
+      throw new AppError(
+        'BAD_REQUEST',
+        `Tanggal kedaluwarsa (Expired Date) wajib diisi untuk produk "${lockedProduct.name}" (Kategori: ${catRow?.name ?? 'Konsumsi'}).`,
+        422,
+      );
     }
 
     // Guard anti-dobel submit 30 detik (mencegah klik ganda / stale cache seperti kasus Klepon +5 dobel)

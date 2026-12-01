@@ -22,6 +22,7 @@ import {
 } from '@/lib/db/schema';
 import { eq, and, desc, isNull, inArray, sql, count, lte } from 'drizzle-orm';
 import { AppError, getTodayWib } from '@/lib/utils/helpers';
+import { requiresExpiryDate } from '@/lib/utils/expiryPolicy';
 import { resolveNormalizedSupplierId } from '@/lib/services/supplierResolver';
 
 export const GUDANG_AUTO_APPROVE_GRACE_MS = 5 * 60 * 1000;
@@ -37,15 +38,22 @@ export type StockReceiveAutoChecklist = {
 
 // ── ZOD SCHEMAS (100% Runtime Validation) ──────────────────────
 
+const OptionalExpiryDateSchema = z
+  .union([
+    z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal kedaluwarsa harus YYYY-MM-DD'),
+    z.literal(''),
+    z.null(),
+  ])
+  .optional()
+  .transform((val) => (val && val.trim() !== '' ? val.trim() : null));
+
 export const StockReceiveItemInputSchema = z.object({
   productId: z.string().uuid('ID produk tidak valid'),
   productName: z.string().trim().max(200).optional(),
   batchCode: z.string().trim().min(1, 'Kode batch wajib diisi').max(50),
   qty: z.number().int('Jumlah harus bulat').min(1, 'Jumlah minimal 1').max(100_000, 'Jumlah maksimal 100.000'),
   costPrice: z.number().min(0, 'HPP tidak boleh negatif'),
-  expiryDate: z
-    .string({ message: 'Tanggal kedaluwarsa wajib diisi untuk setiap produk' })
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal kadaluarsa harus YYYY-MM-DD'),
+  expiryDate: OptionalExpiryDateSchema,
   conditionNote: z.string().trim().max(500, 'Catatan fisik maksimal 500 karakter').optional().nullable(),
 });
 
@@ -58,9 +66,7 @@ export const ProposeNewProductSchema = z.object({
   sellingPrice: z.number().positive('Usulan harga jual harus lebih dari 0'),
   initialQty: z.number().int('Jumlah awal harus bilangan bulat').min(1, 'Jumlah awal minimal 1').max(100_000),
   bonusQty: z.number().int('Qty bonus harus bilangan bulat').min(0).max(100_000).optional().default(0),
-  expiryDate: z
-    .string({ message: 'Tanggal kedaluwarsa wajib diisi (termasuk makanan harian)' })
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal kedaluwarsa harus YYYY-MM-DD'),
+  expiryDate: OptionalExpiryDateSchema,
   isPerishable: z.boolean().optional().default(false),
   perishableType: z.enum(['KONSINYASI', 'BELI_LEPAS']).optional().default('KONSINYASI'),
   supplierName: z.string().trim().max(200).optional().nullable(),
@@ -228,7 +234,7 @@ export async function createStockReceiveDraft(
   const input = CreateStockReceiveDraftSchema.parse(rawInput);
   const { employeeId, isAdminActor } = await resolveCreatorEmployeeId(actorId, actorRole);
 
-  // Verifikasi Produk-Produk yang Diinput
+  // Verifikasi Produk-Produk yang Diinput (sertakan kategori untuk kebijakan wajib expired)
   const productIds = input.items.map((i) => i.productId);
   const foundProducts = await db
     .select({
@@ -236,8 +242,10 @@ export async function createStockReceiveDraft(
       name: products.name,
       isActive: products.isActive,
       isPerishable: products.isPerishable,
+      categoryName: categories.name,
     })
     .from(products)
+    .leftJoin(categories, eq(products.categoryId, categories.id))
     .where(and(inArray(products.id, productIds), isNull(products.deletedAt)));
 
   if (foundProducts.length !== new Set(productIds).size) {
@@ -249,15 +257,23 @@ export async function createStockReceiveDraft(
     throw new AppError('BAD_REQUEST', `Produk "${inactiveProd.name}" sedang nonaktif.`, 400);
   }
 
-  // Validasi Tanggal Expired WAJIB untuk SEMUA produk (termasuk makanan harian) & tidak boleh masa lampau
+  // Validasi Tanggal Expired: WAJIB untuk produk konsumsi/obat/perishable; opsional untuk Non-Kuliner/ATK
   const todayStr = getTodayWib();
   for (const item of input.items) {
     const prodMeta = foundProducts.find((p) => p.id === item.productId);
     const prodLabel = prodMeta?.name || item.productName || item.productId;
-    if (!item.expiryDate) {
-      throw new AppError('BAD_REQUEST', `Produk "${prodLabel}" wajib memiliki tanggal kedaluwarsa.`, 400);
+    const mustHaveExpiry = requiresExpiryDate({
+      categoryName: prodMeta?.categoryName,
+      isPerishable: prodMeta?.isPerishable,
+    });
+    if (mustHaveExpiry && !item.expiryDate) {
+      throw new AppError(
+        'BAD_REQUEST',
+        `Produk "${prodLabel}" (${prodMeta?.categoryName || 'Konsumsi'}) wajib memiliki tanggal kedaluwarsa.`,
+        400,
+      );
     }
-    if (item.expiryDate < todayStr) {
+    if (item.expiryDate && item.expiryDate < todayStr) {
       throw new AppError('BAD_REQUEST', `Tanggal kadaluarsa "${prodLabel}" (${item.expiryDate}) sudah terlewat. Tidak bisa menerima barang expired.`, 400);
     }
   }
@@ -319,18 +335,10 @@ export async function proposeNewProductByWarehouse(
   const { employeeId, isAdminActor } = await resolveCreatorEmployeeId(actorId, actorRole);
 
   const todayStr = getTodayWib();
-  if (input.expiryDate < todayStr) {
-    throw new AppError(
-      'BAD_REQUEST',
-      `Tanggal kedaluwarsa (${input.expiryDate}) sudah terlewat. Masukkan tanggal hari ini atau mendatang.`,
-      400,
-    );
-  }
-
   const cleanName = input.name.trim();
   const cleanBarcode = input.barcode?.trim() || null;
 
-  // 1. Validasi kategori aktif
+  // 1. Validasi kategori aktif terlebih dahulu untuk menentukan kebijakan FEFO/Expired
   const [cat] = await db
     .select({ id: categories.id, name: categories.name })
     .from(categories)
@@ -339,6 +347,25 @@ export async function proposeNewProductByWarehouse(
 
   if (!cat) {
     throw new AppError('BAD_REQUEST', 'Kategori produk tidak valid atau nonaktif.', 400);
+  }
+
+  const mustHaveExpiry = requiresExpiryDate({
+    categoryName: cat.name,
+    isPerishable: input.isPerishable,
+  });
+  if (mustHaveExpiry && !input.expiryDate) {
+    throw new AppError(
+      'BAD_REQUEST',
+      `Tanggal kedaluwarsa wajib diisi untuk kategori "${cat.name}" (termasuk makanan, minuman, jajanan, dan obat).`,
+      400,
+    );
+  }
+  if (input.expiryDate && input.expiryDate < todayStr) {
+    throw new AppError(
+      'BAD_REQUEST',
+      `Tanggal kedaluwarsa (${input.expiryDate}) sudah terlewat. Masukkan tanggal hari ini atau mendatang.`,
+      400,
+    );
   }
 
   // 2. Cek duplikat nama produk (case-insensitive)
@@ -490,13 +517,14 @@ export async function proposeNewProductByWarehouse(
       .returning();
 
     // E. Audit Trail stockAdjustments
+    const expReasonLabel = input.expiryDate ? `Exp: ${input.expiryDate}` : 'Tanpa Expired';
     await tx.insert(stockAdjustments).values({
       productId: activeProduct.id,
       batchId: batch.id,
       qtyBefore: 0,
       qtyAfter: totalInitialQty,
       qtyDiff: totalInitialQty,
-      reason: `[RESTOCK GUDANG • PRODUK BARU] ${cleanName} +${totalInitialQty} ${input.unit}${bonusLabel} (Batch: ${batchCode} Exp: ${input.expiryDate})`,
+      reason: `[RESTOCK GUDANG • PRODUK BARU] ${cleanName} +${totalInitialQty} ${input.unit}${bonusLabel} (Batch: ${batchCode} ${expReasonLabel})`,
       adjustedByAdminId: fallbackAdmin.id,
       createdAt: now,
     });
@@ -543,8 +571,14 @@ export async function updateStockReceiveDraft(
   const todayStr = getTodayWib();
   const editProdIds = Array.from(new Set(input.items.map((i) => i.productId)));
   const validEditProds = await db
-    .select({ id: products.id })
+    .select({
+      id: products.id,
+      name: products.name,
+      isPerishable: products.isPerishable,
+      categoryName: categories.name,
+    })
     .from(products)
+    .leftJoin(categories, eq(products.categoryId, categories.id))
     .where(and(inArray(products.id, editProdIds), isNull(products.deletedAt)));
 
   if (validEditProds.length !== editProdIds.length) {
@@ -552,11 +586,21 @@ export async function updateStockReceiveDraft(
   }
 
   for (const item of input.items) {
-    if (!item.expiryDate) {
-      throw new AppError('BAD_REQUEST', `Tanggal kedaluwarsa "${item.productName || item.productId}" wajib diisi.`, 400);
+    const prodMeta = validEditProds.find((p) => p.id === item.productId);
+    const prodLabel = prodMeta?.name || item.productName || item.productId;
+    const mustHaveExpiry = requiresExpiryDate({
+      categoryName: prodMeta?.categoryName,
+      isPerishable: prodMeta?.isPerishable,
+    });
+    if (mustHaveExpiry && !item.expiryDate) {
+      throw new AppError(
+        'BAD_REQUEST',
+        `Tanggal kedaluwarsa "${prodLabel}" (${prodMeta?.categoryName || 'Konsumsi'}) wajib diisi.`,
+        400,
+      );
     }
-    if (item.expiryDate < todayStr) {
-      throw new AppError('BAD_REQUEST', `Tanggal kadaluarsa "${item.productName || item.productId}" sudah lewat.`, 400);
+    if (item.expiryDate && item.expiryDate < todayStr) {
+      throw new AppError('BAD_REQUEST', `Tanggal kadaluarsa "${prodLabel}" sudah lewat.`, 400);
     }
   }
 
@@ -645,14 +689,19 @@ export async function submitStockReceiveDraft(
     throw new AppError('BAD_REQUEST', `Draft tidak dapat disubmit karena berstatus ${existing.status}.`, 400);
   }
 
-  // Cek minimal 1 item & re-validasi wajib tanggal kedaluwarsa tidak boleh kosong/lewat saat submit
+  // Cek minimal 1 item & re-validasi wajib tanggal kedaluwarsa untuk produk konsumsi/obat saat submit
   const draftItems = await db
     .select({
       id: stockReceiveItems.id,
       batchCode: stockReceiveItems.batchCode,
       expiryDate: stockReceiveItems.expiryDate,
+      productName: products.name,
+      isPerishable: products.isPerishable,
+      categoryName: categories.name,
     })
     .from(stockReceiveItems)
+    .innerJoin(products, eq(stockReceiveItems.productId, products.id))
+    .leftJoin(categories, eq(products.categoryId, categories.id))
     .where(eq(stockReceiveItems.draftId, draftId));
 
   if (draftItems.length === 0) {
@@ -661,14 +710,18 @@ export async function submitStockReceiveDraft(
 
   const todayStr = getTodayWib();
   for (const it of draftItems) {
-    if (!it.expiryDate) {
+    const mustHaveExpiry = requiresExpiryDate({
+      categoryName: it.categoryName,
+      isPerishable: it.isPerishable,
+    });
+    if (mustHaveExpiry && !it.expiryDate) {
       throw new AppError(
         'BAD_REQUEST',
-        `Batch "${it.batchCode}" belum memiliki tanggal kedaluwarsa. Edit draft dan isi tanggal kedaluwarsa terlebih dahulu sebelum diajukan.`,
+        `Batch "${it.batchCode}" (${it.productName}) belum memiliki tanggal kedaluwarsa. Edit draft dan isi tanggal kedaluwarsa terlebih dahulu sebelum diajukan.`,
         400,
       );
     }
-    if (it.expiryDate < todayStr) {
+    if (it.expiryDate && it.expiryDate < todayStr) {
       throw new AppError(
         'BAD_REQUEST',
         `Batch "${it.batchCode}" memiliki tanggal kedaluwarsa yang sudah terlewat (${it.expiryDate}). Perbarui draft terlebih dahulu.`,
@@ -1006,7 +1059,7 @@ export async function approveStockReceiveDraft(
           costPrice: effectiveCostPrice,
           initialQty: item.qty,
           currentQty: item.qty,
-          expiryDate: item.expiryDate || todayStr,
+          expiryDate: item.expiryDate || null,
           expiryClass: expClass,
           notes: `Penerimaan #${draft.receiveNumber} disetujui oleh ${approverLabel}`,
         })

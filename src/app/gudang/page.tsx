@@ -13,6 +13,7 @@ import {
   getWarehouseIdleTimeoutPolicy,
 } from '@/lib/utils/idle-timeout';
 import { getDashboardPathForRole } from '@/lib/utils/routes';
+import { requiresExpiryDate } from '@/lib/utils/expiryPolicy';
 import {
   Package,
   Clock,
@@ -205,6 +206,7 @@ export default function GudangPortalPage() {
   const [newProdSellingPrice, setNewProdSellingPrice] = useState<string>('');
   const [newProdInitialQty, setNewProdInitialQty] = useState<number>(1);
   const [newProdExpiryDate, setNewProdExpiryDate] = useState<string>('');
+  const [newProdNoExpiry, setNewProdNoExpiry] = useState(false);
   const [newProdIsPerishable, setNewProdIsPerishable] = useState(false);
   const [newProdPerishableType, setNewProdPerishableType] = useState<'KONSINYASI' | 'BELI_LEPAS'>('KONSINYASI');
   const [newProdSupplier, setNewProdSupplier] = useState('');
@@ -247,6 +249,7 @@ export default function GudangPortalPage() {
   const [restockQty, setRestockQty] = useState<number>(1);
   const [restockBonusQty, setRestockBonusQty] = useState<number>(0);
   const [expiryDate, setExpiryDate] = useState<string>('');
+  const [restockNoExpiry, setRestockNoExpiry] = useState(false);
   const [batchCode, setBatchCode] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [submittingRestock, setSubmittingRestock] = useState(false);
@@ -502,9 +505,15 @@ export default function GudangPortalPage() {
   // ── Modal Restock Open Helper ────────────────────────────────
   function openRestockModal(prod: WarehouseProduct) {
     if (!canMutateStock) return;
+    const mustExpire = requiresExpiryDate({
+      categoryName: prod.categoryName,
+      isPerishable: prod.isPerishable,
+    });
+    const defaultSkip = !mustExpire && !prod.nearestExpiryDate;
     setSelectedProduct(prod);
     setRestockQty(1);
     setRestockBonusQty(0);
+    setRestockNoExpiry(defaultSkip);
     setExpiryDate(prod.isPerishable ? getTodayWibStr() : '');
     setBatchCode('');
     setNotes('');
@@ -652,13 +661,14 @@ export default function GudangPortalPage() {
       newProdCloseTimerRef.current = null;
     }
     setNewProdName('');
-    setNewProdCategoryId(categoriesList[0]?.id ?? '');
+    setNewProdCategoryId('');
     setNewProdBarcode('');
     setNewProdUnit('pcs');
     setNewProdCostPrice('0');
     setNewProdSellingPrice('');
     setNewProdInitialQty(1);
     setNewProdExpiryDate(addDaysWibStr(30));
+    setNewProdNoExpiry(false);
     setNewProdIsPerishable(false);
     setNewProdPerishableType('KONSINYASI');
     setNewProdSupplier('');
@@ -692,12 +702,21 @@ export default function GudangPortalPage() {
       setNewProdError('Harga beli (HPP) tidak boleh negatif.');
       return;
     }
-    if (!newProdExpiryDate) {
-      setNewProdError('Tanggal kedaluwarsa (Expired Date) wajib diisi untuk semua produk baru.');
+    const selectedCatName = categoriesList.find((c) => c.id === newProdCategoryId)?.name ?? null;
+    const mustHaveExpiry = requiresExpiryDate({
+      categoryName: selectedCatName,
+      isPerishable: newProdIsPerishable,
+    });
+    const effectiveExpiryDate = !mustHaveExpiry && newProdNoExpiry ? null : newProdExpiryDate;
+
+    if (mustHaveExpiry && !effectiveExpiryDate) {
+      setNewProdError(
+        `Tanggal kedaluwarsa (Expired Date) wajib diisi untuk kategori "${selectedCatName ?? 'Konsumsi'}".`,
+      );
       return;
     }
-    if (newProdExpiryDate < todayStr) {
-      setNewProdError(`Tanggal kedaluwarsa (${newProdExpiryDate}) sudah terlewat.`);
+    if (effectiveExpiryDate && effectiveExpiryDate < todayStr) {
+      setNewProdError(`Tanggal kedaluwarsa (${effectiveExpiryDate}) sudah terlewat.`);
       return;
     }
 
@@ -715,7 +734,7 @@ export default function GudangPortalPage() {
           costPrice: costNum,
           sellingPrice: sellNum,
           initialQty: Math.max(1, Number(newProdInitialQty)),
-          expiryDate: newProdExpiryDate,
+          expiryDate: effectiveExpiryDate,
           isPerishable: newProdIsPerishable,
           perishableType: newProdPerishableType,
           supplierName: newProdSupplier.trim() || null,
@@ -758,12 +777,20 @@ export default function GudangPortalPage() {
     if (!canMutateStock || !selectedProduct || restockQty <= 0 || restockInFlightRef.current) return;
 
     const todayStr = getTodayWibStr();
-    if (!expiryDate) {
-      alert('Tanggal kedaluwarsa (Expired Date) wajib diisi untuk semua barang masuk (termasuk makanan harian).');
+    const restockMustExpire = requiresExpiryDate({
+      categoryName: selectedProduct.categoryName,
+      isPerishable: selectedProduct.isPerishable,
+    });
+    const effectiveRestockExpiry = !restockMustExpire && restockNoExpiry ? null : expiryDate;
+
+    if (restockMustExpire && !effectiveRestockExpiry) {
+      alert(
+        `Tanggal kedaluwarsa (Expired Date) wajib diisi untuk produk kategori "${selectedProduct.categoryName}".`,
+      );
       return;
     }
-    if (expiryDate < todayStr) {
-      alert(`Tanggal kedaluwarsa (${expiryDate}) sudah terlewat. Tidak dapat menerima barang kedaluwarsa.`);
+    if (effectiveRestockExpiry && effectiveRestockExpiry < todayStr) {
+      alert(`Tanggal kedaluwarsa (${effectiveRestockExpiry}) sudah terlewat. Tidak dapat menerima barang kedaluwarsa.`);
       return;
     }
 
@@ -785,7 +812,7 @@ export default function GudangPortalPage() {
             productId: selectedProduct.id,
             qtyAdd: Number(restockQty),
             bonusQty: Math.max(0, Math.floor(Number(restockBonusQty || 0))),
-            expiryDate,
+            expiryDate: effectiveRestockExpiry,
             batchCode: batchCode.trim() ? batchCode.trim() : null,
             notes: notes.trim() ? notes.trim() : null,
             confirmDuplicate,
@@ -2976,59 +3003,112 @@ export default function GudangPortalPage() {
                   )}
                 </div>
 
-                {/* Input Tanggal Expired (FEFO — WAJIB SEMUA PRODUK) */}
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
-                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#334155' }}>
-                      Tanggal Kedaluwarsa / Expired <span style={{ color: '#ef4444' }}>* Wajib Semua Produk</span>
-                    </label>
-                    <div style={{ display: 'inline-flex', gap: 4 }}>
-                      {[
-                        { d: 0, label: 'Hari Ini' },
-                        { d: 1, label: 'Besok' },
-                        { d: 7, label: '+7h' },
-                        { d: 30, label: '+30h' },
-                      ].map(({ d, label }) => (
-                        <button
-                          key={d}
-                          type="button"
-                          onClick={() => setExpiryDate(addDaysWibStr(d))}
+                {/* Input Tanggal Expired (FEFO — Wajib untuk Konsumsi/Obat, Opsional untuk Non-Kuliner/ATK) */}
+                {(() => {
+                  const restockMustExpire = requiresExpiryDate({
+                    categoryName: selectedProduct.categoryName,
+                    isPerishable: selectedProduct.isPerishable,
+                  });
+                  const isSkipActive = !restockMustExpire && restockNoExpiry;
+                  return (
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
+                        <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#334155' }}>
+                          Tanggal Kedaluwarsa / Expired{' '}
+                          {restockMustExpire ? (
+                            <span style={{ color: '#ef4444' }}>* Wajib ({selectedProduct.categoryName})</span>
+                          ) : (
+                            <span style={{ color: '#0f766e' }}>(Opsional — Non-Konsumsi)</span>
+                          )}
+                        </label>
+                        {!isSkipActive && (
+                          <div style={{ display: 'inline-flex', gap: 4 }}>
+                            {[
+                              { d: 0, label: 'Hari Ini' },
+                              { d: 1, label: 'Besok' },
+                              { d: 7, label: '+7h' },
+                              { d: 30, label: '+30h' },
+                            ].map(({ d, label }) => (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => setExpiryDate(addDaysWibStr(d))}
+                                style={{
+                                  border: '1px solid #cbd5e1',
+                                  backgroundColor: '#f8fafc',
+                                  color: '#334155',
+                                  fontSize: '0.68rem',
+                                  fontWeight: 700,
+                                  padding: '3px 7px',
+                                  borderRadius: 6,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      {!restockMustExpire && (
+                        <label
                           style={{
-                            border: '1px solid #cbd5e1',
-                            backgroundColor: '#f8fafc',
-                            color: '#334155',
-                            fontSize: '0.68rem',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '8px 10px',
+                            marginBottom: 6,
+                            borderRadius: 8,
+                            backgroundColor: isSkipActive ? '#f0fdfa' : '#f8fafc',
+                            border: isSkipActive ? '1px solid #5eead4' : '1px solid #e2e8f0',
+                            fontSize: '0.76rem',
                             fontWeight: 700,
-                            padding: '3px 7px',
-                            borderRadius: 6,
+                            color: isSkipActive ? '#115e59' : '#334155',
                             cursor: 'pointer',
                           }}
                         >
-                          {label}
-                        </button>
-                      ))}
+                          <input
+                            type="checkbox"
+                            checked={restockNoExpiry}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setRestockNoExpiry(checked);
+                              if (checked) {
+                                setExpiryDate('');
+                              }
+                            }}
+                          />
+                          <span>Produk Non-Konsumsi (Tanpa Tanggal Expired)</span>
+                        </label>
+                      )}
+                      {!isSkipActive && (
+                        <input
+                          type="date"
+                          required={restockMustExpire}
+                          min={getTodayWibStr()}
+                          value={expiryDate}
+                          onChange={(e) => setExpiryDate(e.target.value)}
+                          style={{
+                            width: '100%',
+                            minHeight: 44,
+                            height: 'auto',
+                            padding: '10px 12px',
+                            borderRadius: 10,
+                            border: restockMustExpire && !expiryDate ? '1.5px solid #ef4444' : '1px solid #cbd5e1',
+                            fontSize: '1rem',
+                          }}
+                        />
+                      )}
+                      <div style={{ fontSize: '0.68rem', color: '#64748b', marginTop: 2 }}>
+                        {isSkipActive
+                          ? 'Stok masuk dicatat tanpa tanggal kedaluwarsa (kelas PANJANG, tidak memicu alarm FEFO).'
+                          : restockMustExpire
+                            ? 'Wajib diisi untuk makanan, minuman, jajanan, dan obat (pilih "Hari Ini" jika makanan harian).'
+                            : 'Isi tanggal jika kemasan memiliki kedaluwarsa (misal body mist / tisu basah), atau centang opsi di atas jika tidak ada.'}
+                      </div>
                     </div>
-                  </div>
-                  <input
-                    type="date"
-                    required
-                    min={getTodayWibStr()}
-                    value={expiryDate}
-                    onChange={(e) => setExpiryDate(e.target.value)}
-                    style={{
-                      width: '100%',
-                      minHeight: 44,
-                      height: 'auto',
-                      padding: '10px 12px',
-                      borderRadius: 10,
-                      border: !expiryDate ? '1.5px solid #ef4444' : '1px solid #cbd5e1',
-                      fontSize: '1rem',
-                    }}
-                  />
-                  <div style={{ fontSize: '0.68rem', color: '#64748b', marginTop: 2 }}>
-                    Wajib diisi termasuk untuk makanan harian/basah (pilih &ldquo;Hari Ini&rdquo; jika wajib habis 1 hari).
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Input Catatan Opsional */}
                 <div>
@@ -3278,7 +3358,17 @@ export default function GudangPortalPage() {
                     <select
                       required
                       value={newProdCategoryId}
-                      onChange={(e) => setNewProdCategoryId(e.target.value)}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setNewProdCategoryId(nextId);
+                        const nextCatName = categoriesList.find((c) => c.id === nextId)?.name ?? null;
+                        if (requiresExpiryDate({ categoryName: nextCatName, isPerishable: newProdIsPerishable })) {
+                          setNewProdNoExpiry(false);
+                          if (!newProdExpiryDate) {
+                            setNewProdExpiryDate(addDaysWibStr(30));
+                          }
+                        }
+                      }}
                       style={{
                         width: '100%',
                         minHeight: 42,
@@ -3408,54 +3498,119 @@ export default function GudangPortalPage() {
                     />
                   </div>
 
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                      <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#334155' }}>
-                        Tanggal Expired <span style={{ color: '#ef4444' }}>*Wajib</span>
-                      </label>
-                      <div style={{ display: 'inline-flex', gap: 3 }}>
-                        {[
-                          { d: 0, label: 'Hari Ini' },
-                          { d: 7, label: '+7h' },
-                          { d: 30, label: '+30h' },
-                          { d: 365, label: '+1th' },
-                        ].map(({ d, label }) => (
-                          <button
-                            key={d}
-                            type="button"
-                            onClick={() => setNewProdExpiryDate(addDaysWibStr(d))}
+                  {(() => {
+                    const selectedCatName = categoriesList.find((c) => c.id === newProdCategoryId)?.name ?? null;
+                    const newProdMustExpire = requiresExpiryDate({
+                      categoryName: selectedCatName,
+                      isPerishable: newProdIsPerishable,
+                    });
+                    const isNoExpiryActive = !newProdMustExpire && newProdNoExpiry;
+                    return (
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                          <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#334155' }}>
+                            Tanggal Expired{' '}
+                            {newProdMustExpire ? (
+                              <span style={{ color: '#ef4444' }}>*Wajib</span>
+                            ) : (
+                              <span style={{ color: '#0f766e' }}>(Opsional)</span>
+                            )}
+                          </label>
+                          {!isNoExpiryActive && (
+                            <div style={{ display: 'inline-flex', gap: 3 }}>
+                              {[
+                                { d: 0, label: 'Hari Ini' },
+                                { d: 7, label: '+7h' },
+                                { d: 30, label: '+30h' },
+                                { d: 365, label: '+1th' },
+                              ].map(({ d, label }) => (
+                                <button
+                                  key={d}
+                                  type="button"
+                                  onClick={() => setNewProdExpiryDate(addDaysWibStr(d))}
+                                  style={{
+                                    border: '1px solid #cbd5e1',
+                                    backgroundColor: '#f8fafc',
+                                    color: '#334155',
+                                    fontSize: '0.64rem',
+                                    fontWeight: 700,
+                                    padding: '2px 5px',
+                                    borderRadius: 4,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        {!isNoExpiryActive ? (
+                          <input
+                            type="date"
+                            required={newProdMustExpire}
+                            min={getTodayWibStr()}
+                            value={newProdExpiryDate}
+                            onChange={(e) => setNewProdExpiryDate(e.target.value)}
                             style={{
-                              border: '1px solid #cbd5e1',
-                              backgroundColor: '#f8fafc',
-                              color: '#334155',
-                              fontSize: '0.64rem',
+                              width: '100%',
+                              minHeight: 42,
+                              padding: '8px 10px',
+                              borderRadius: 8,
+                              border: newProdMustExpire && !newProdExpiryDate ? '1.5px solid #ef4444' : '1px solid #cbd5e1',
+                              fontSize: '0.95rem',
+                            }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              minHeight: 42,
+                              padding: '8px 10px',
+                              borderRadius: 8,
+                              border: '1px solid #5eead4',
+                              backgroundColor: '#f0fdfa',
+                              color: '#115e59',
+                              fontSize: '0.78rem',
                               fontWeight: 700,
-                              padding: '2px 5px',
-                              borderRadius: 4,
+                              display: 'flex',
+                              alignItems: 'center',
+                            }}
+                          >
+                            Tanpa Tanggal Expired (Non-Konsumsi)
+                          </div>
+                        )}
+                        {!newProdMustExpire && (
+                          <label
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              marginTop: 5,
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              color: '#0f766e',
                               cursor: 'pointer',
                             }}
                           >
-                            {label}
-                          </button>
-                        ))}
+                            <input
+                              type="checkbox"
+                              checked={newProdNoExpiry}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setNewProdNoExpiry(checked);
+                                if (checked) {
+                                  setNewProdExpiryDate('');
+                                } else if (!newProdExpiryDate) {
+                                  setNewProdExpiryDate(addDaysWibStr(365));
+                                }
+                              }}
+                            />
+                            <span>Tanpa Expired (ATK / Tas / Aksesoris)</span>
+                          </label>
+                        )}
                       </div>
-                    </div>
-                    <input
-                      type="date"
-                      required
-                      min={getTodayWibStr()}
-                      value={newProdExpiryDate}
-                      onChange={(e) => setNewProdExpiryDate(e.target.value)}
-                      style={{
-                        width: '100%',
-                        minHeight: 42,
-                        padding: '8px 10px',
-                        borderRadius: 8,
-                        border: !newProdExpiryDate ? '1.5px solid #ef4444' : '1px solid #cbd5e1',
-                        fontSize: '0.95rem',
-                      }}
-                    />
-                  </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Tipe Produk: Makanan Harian */}
@@ -3478,6 +3633,7 @@ export default function GudangPortalPage() {
                         const checked = e.target.checked;
                         setNewProdIsPerishable(checked);
                         if (checked) {
+                          setNewProdNoExpiry(false);
                           setNewProdExpiryDate(getTodayWibStr());
                         }
                       }}
