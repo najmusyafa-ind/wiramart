@@ -276,7 +276,7 @@ export function appendPayrollSummarySheet(
     ['1. Rasio 50% : 50%', 'Laba Operasional Bersih dibagi 50% untuk Kas Toko dan 50% untuk Pool Upah Shift Mahasiswa.'],
     ['2. Pembobotan Antar-Shift', '50% berdasarkan kehadiran & ketepatan waktu tim shift; 50% proporsional berdasarkan laba kotor shift.'],
     ['3. Toleransi Kedisiplinan', 'Shift Pagi 07:30 (toleransi s/d 08:00), Shift Siang 11:30 (toleransi s/d 12:00). Penalti -3% per blok 5 menit (maks 50%).'],
-    ['4. Pembagian Utuh Per Shift', 'Upah diserahkan utuh kepada perwakilan kelompok shift (lihat sheet "Semua Slip Gaji" siap cetak A4 per shift).'],
+    ['4. Pembagian Utuh Per Shift', 'Upah diserahkan utuh kepada perwakilan kelompok shift (rincian tiap kelompok tersedia pada lembar "Semua Slip Gaji").'],
     ['5. Status Personel', 'Label "Pengganti" menandakan mahasiswa aktif lintas shift; label "Nonaktif" menandakan mantan anggota yang sempat bertugas pada periode berjalan.'],
   ];
 
@@ -326,21 +326,21 @@ export function appendShiftPayrollRecapSheet(
 ): ExcelJS.Worksheet {
   const ws = wb.addWorksheet('Rekap Gaji Per Shift');
   const cols = [
-    { header: 'No', width: 6, align: 'center' as const, fmt: EXCEL_FMT.INT },
-    { header: 'Hari', width: 11, align: 'center' as const },
-    { header: 'Sesi', width: 9, align: 'center' as const },
-    { header: 'Jam Kerja (WIB)', width: 15, align: 'center' as const },
-    { header: 'Personel Hadir', width: 14, align: 'right' as const, fmt: EXCEL_FMT.INT },
-    { header: 'Frekuensi Shift', width: 14, align: 'right' as const, fmt: EXCEL_FMT.INT },
-    { header: 'Transaksi', width: 11, align: 'right' as const, fmt: EXCEL_FMT.INT },
-    { header: 'Unit (pcs)', width: 12, align: 'right' as const, fmt: EXCEL_FMT.INT },
-    { header: 'Omzet (Rp)', width: 17, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Laba Kotor (Rp)', width: 17, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Potong Tekor (Rp)', width: 16, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Total Upah Shift (Rp)', width: 19, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Rata-Rata / Shift (Rp)', width: 19, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Daftar Personel Hadir & Status', width: 46, align: 'left' as const },
-    { header: 'Tanda Tangan', width: 20, align: 'center' as const },
+    { header: 'No', width: 5, align: 'center' as const, fmt: EXCEL_FMT.INT },
+    { header: 'Hari', width: 10, align: 'center' as const },
+    { header: 'Sesi', width: 8, align: 'center' as const },
+    { header: 'Jam (WIB)', width: 13, align: 'center' as const },
+    { header: 'Tim', width: 7, align: 'right' as const, fmt: EXCEL_FMT.INT },
+    { header: 'Shift', width: 7, align: 'right' as const, fmt: EXCEL_FMT.INT },
+    { header: 'Trx', width: 8, align: 'right' as const, fmt: EXCEL_FMT.INT },
+    { header: 'Unit', width: 8, align: 'right' as const, fmt: EXCEL_FMT.INT },
+    { header: 'Omzet (Rp)', width: 15, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Laba Kotor (Rp)', width: 15, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Pot. Tekor (Rp)', width: 14, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Total Upah (Rp)', width: 16, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Rata / Shift (Rp)', width: 15, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Daftar Personel Hadir & Status', width: 38, align: 'left' as const },
+    { header: 'Tanda Tangan', width: 18, align: 'center' as const },
   ];
   cols.forEach((c, i) => {
     ws.getColumn(i + 1).width = c.width;
@@ -348,8 +348,8 @@ export function appendShiftPayrollRecapSheet(
 
   const subtitlePeriod = `Periode: ${input.range.label} (${input.range.startDate} s/d ${input.range.endDate} WIB) | Dicetak: ${printedWib} WIB`;
   styleBannerBlock(ws, {
-    title: 'REKAPITULASI GAJI UTUH PER KELOMPOK SHIFT — WIRAMART UNPERBA',
-    subtitle: `${subtitlePeriod} | ${input.groups.length} Kelompok Shift (Lihat sheet "Semua Slip Gaji" untuk lembar cetak per shift)`,
+    title: 'REKAPITULASI GAJI UTUH PER KELOMPOK SHIFT — UKM WIRAMART UNPERBA',
+    subtitle: `${subtitlePeriod} | Total ${input.groups.length} Kelompok Shift | Skema 50% Kehadiran Tim / 50% Laba Shift`,
     endCol: cols.length,
     titleRow: 1,
     subtitleRow: 2,
@@ -485,6 +485,41 @@ export function appendShiftPayrollRecapSheet(
     if (c.fmt) cell.numFmt = c.fmt;
   });
 
+  // Blok Tanda Tangan Resmi di bagian bawah Rekap Gaji Per Shift
+  const sigStart = totRowNum + 2;
+  ws.mergeCells(`B${sigStart}:F${sigStart}`);
+  ws.mergeCells(`K${sigStart}:O${sigStart}`);
+  ws.getCell(`B${sigStart}`).value = 'Mengetahui,';
+  ws.getCell(`K${sigStart}`).value = 'Disusun oleh,';
+  ws.getCell(`B${sigStart}`).font = EXCEL_FONT.BODY;
+  ws.getCell(`K${sigStart}`).font = EXCEL_FONT.BODY;
+  ws.getCell(`B${sigStart}`).alignment = { vertical: 'middle', horizontal: 'center' };
+  ws.getCell(`K${sigStart}`).alignment = { vertical: 'middle', horizontal: 'center' };
+  ws.getRow(sigStart).height = 18;
+
+  ws.mergeCells(`B${sigStart + 1}:F${sigStart + 1}`);
+  ws.mergeCells(`K${sigStart + 1}:O${sigStart + 1}`);
+  ws.getCell(`B${sigStart + 1}`).value = 'Dosen Pembina / Manager Wiramart UNPERBA';
+  ws.getCell(`K${sigStart + 1}`).value = 'Pengelola Keuangan UKM Wiramart UNPERBA';
+  ws.getCell(`B${sigStart + 1}`).font = EXCEL_FONT.BOLD;
+  ws.getCell(`K${sigStart + 1}`).font = EXCEL_FONT.BOLD;
+  ws.getCell(`B${sigStart + 1}`).alignment = { vertical: 'middle', horizontal: 'center' };
+  ws.getCell(`K${sigStart + 1}`).alignment = { vertical: 'middle', horizontal: 'center' };
+  ws.getRow(sigStart + 1).height = 18;
+
+  ws.getRow(sigStart + 2).height = 22;
+  ws.getRow(sigStart + 3).height = 22;
+
+  ws.mergeCells(`B${sigStart + 4}:F${sigStart + 4}`);
+  ws.mergeCells(`K${sigStart + 4}:O${sigStart + 4}`);
+  ws.getCell(`B${sigStart + 4}`).value = '( .................................................... )';
+  ws.getCell(`K${sigStart + 4}`).value = '( .................................................... )';
+  ws.getCell(`B${sigStart + 4}`).font = EXCEL_FONT.BOLD;
+  ws.getCell(`K${sigStart + 4}`).font = EXCEL_FONT.BOLD;
+  ws.getCell(`B${sigStart + 4}`).alignment = { vertical: 'middle', horizontal: 'center' };
+  ws.getCell(`K${sigStart + 4}`).alignment = { vertical: 'middle', horizontal: 'center' };
+  ws.getRow(sigStart + 4).height = 20;
+
   applySheetLayout(ws, {
     freezeRow: 4,
     freezeCol: 4,
@@ -495,7 +530,7 @@ export function appendShiftPayrollRecapSheet(
 }
 
 /**
- * Sheet 3: SEMUA SLIP GAJI (Siap Cetak A4 Portrait — 1 Halaman per Kelompok Shift dengan Page Break!)
+ * Sheet 3: SEMUA SLIP GAJI (A4 Portrait — 1 Halaman per Kelompok Shift dengan Page Break)
  */
 export function appendAllShiftSlipsSheet(
   wb: ExcelJS.Workbook,
@@ -504,15 +539,15 @@ export function appendAllShiftSlipsSheet(
 ): ExcelJS.Worksheet {
   const ws = wb.addWorksheet('Semua Slip Gaji');
 
-  // 7 kolom seimbang untuk A4 Portrait (total width ~106 -> pas 1 halaman penuh tanpa huruf mengecil)
-  const colWidths = [6, 17, 15, 13, 17, 17, 21];
+  // 7 kolom seimbang untuk A4 Portrait (total width ~110 -> pas 1 halaman penuh tanpa teks terpotong)
+  const colWidths = [6, 17, 15, 14, 17, 17, 22];
   colWidths.forEach((w, i) => {
     ws.getColumn(i + 1).width = w;
   });
 
   styleBannerBlock(ws, {
-    title: 'KUMPULAN SLIP GAJI PER SHIFT (SIAP CETAK A4) — UKM WIRAMART UNPERBA',
-    subtitle: `Periode: ${input.range.label} (${input.range.startDate} s/d ${input.range.endDate} WIB) | Total ${input.groups.length} Slip Kelompok Shift | Tekan Ctrl+P untuk mencetak 1 halaman per shift`,
+    title: 'SLIP GAJI KELOMPOK SHIFT — UKM WIRAMART UNPERBA',
+    subtitle: `Periode: ${input.range.label} (${input.range.startDate} s/d ${input.range.endDate} WIB) | Total ${input.groups.length} Kelompok Shift`,
     endCol: 7,
     titleRow: 1,
     subtitleRow: 2,
@@ -552,17 +587,17 @@ export function appendAllShiftSlipsSheet(
     ws.getRow(cur).height = 26;
     cur += 1;
 
-    // 2. Baris Metadata Periode
+    // 2. Baris Metadata Periode (ringkas & wrapText agar tidak pernah terpotong kanan)
     ws.mergeCells(`A${cur}:G${cur}`);
     const metaCell = ws.getCell(`A${cur}`);
     metaCell.value = sanitizeExcelText(
-      `UKM Wiramart UNPERBA  |  Periode: ${input.range.label} (${input.range.startDate} s/d ${input.range.endDate})  |  Pertemuan: ${g.totalShiftCount}x Shift  |  Dicetak: ${printedWib} WIB`,
+      `UKM Wiramart UNPERBA | Periode: ${input.range.label} | ${g.totalShiftCount}x Pertemuan | Dicetak: ${printedWib} WIB`,
     );
     metaCell.font = EXCEL_FONT.SUBTITLE;
     metaCell.fill = SLIP_SUB_FILL;
-    metaCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+    metaCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1, wrapText: true };
     for (let c = 1; c <= 7; c++) ws.getRow(cur).getCell(c).border = EXCEL_BORDER.THIN;
-    ws.getRow(cur).height = 20;
+    ws.getRow(cur).height = 22;
     cur += 1;
 
     // 3. Ringkasan 4 Kolom (Label row + Value row — referensi rumus langsung ke tabel pertemuan di bawah)
@@ -591,7 +626,7 @@ export function appendAllShiftSlipsSheet(
       ws.getRow(kpiLabelRow).getCell(c).border = EXCEL_BORDER.THIN;
       if (c === 2 || c === 4) ws.getRow(kpiLabelRow).getCell(c).fill = SLIP_ACCENT_FILL;
     }
-    ws.getRow(kpiLabelRow).height = 17;
+    ws.getRow(kpiLabelRow).height = 19;
 
     // Hitung baris tabel pertemuan terlebih dahulu agar KPI row memakai formula hidup!
     const sessTitleRow = kpiValRow + 2;
@@ -627,10 +662,10 @@ export function appendAllShiftSlipsSheet(
       cell.alignment = { vertical: 'middle', horizontal: col === 7 ? 'right' : 'left', indent: col === 7 ? 0 : 1 };
     });
     for (let c = 1; c <= 7; c++) ws.getRow(kpiValRow).getCell(c).border = EXCEL_BORDER.THIN;
-    ws.getRow(kpiValRow).height = 24;
+    ws.getRow(kpiValRow).height = 26;
 
-    // Spacer tipis
-    ws.getRow(kpiValRow + 1).height = 6;
+    // Spacer lega agar nomor baris Excel tidak tampak terjepit
+    ws.getRow(kpiValRow + 1).height = 10;
 
     // 4. Sub-tabel A: Rincian Pertemuan & Upah Shift
     ws.mergeCells(`A${sessTitleRow}:G${sessTitleRow}`);
@@ -871,27 +906,27 @@ export function appendShiftLogSheet(
 ): ExcelJS.Worksheet {
   const ws = wb.addWorksheet('Log Pertemuan & Audit Kas');
   const cols = [
-    { header: 'No', width: 6, align: 'center' as const, fmt: EXCEL_FMT.INT },
-    { header: 'Tanggal', width: 13, align: 'center' as const },
-    { header: 'Hari', width: 10, align: 'center' as const },
-    { header: 'Sesi', width: 9, align: 'center' as const },
-    { header: 'Kasir Bertugas', width: 22, align: 'left' as const },
-    { header: 'Buka (WIB)', width: 10, align: 'center' as const },
-    { header: 'Tutup (WIB)', width: 10, align: 'center' as const },
-    { header: 'Trx', width: 8, align: 'right' as const, fmt: EXCEL_FMT.INT },
-    { header: 'Unit', width: 9, align: 'right' as const, fmt: EXCEL_FMT.INT },
-    { header: 'Omzet (Rp)', width: 16, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Laba Kotor (Rp)', width: 16, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Modal Awal (Rp)', width: 15, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Cash POS (Rp)', width: 15, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Kas Masuk (Rp)', width: 14, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Kas Keluar (Rp)', width: 14, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Kas Ekspektasi (Rp)', width: 16, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Fisik Laci (Rp)', width: 15, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Selisih (Rp)', width: 15, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Potong Tekor (Rp)', width: 15, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Upah Shift (Rp)', width: 16, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-    { header: 'Personel Hadir & Status', width: 42, align: 'left' as const },
+    { header: 'No', width: 5, align: 'center' as const, fmt: EXCEL_FMT.INT },
+    { header: 'Tanggal', width: 11, align: 'center' as const },
+    { header: 'Hari', width: 9, align: 'center' as const },
+    { header: 'Sesi', width: 8, align: 'center' as const },
+    { header: 'Kasir Bertugas', width: 19, align: 'left' as const },
+    { header: 'Buka', width: 8, align: 'center' as const },
+    { header: 'Tutup', width: 8, align: 'center' as const },
+    { header: 'Trx', width: 6, align: 'right' as const, fmt: EXCEL_FMT.INT },
+    { header: 'Unit', width: 7, align: 'right' as const, fmt: EXCEL_FMT.INT },
+    { header: 'Omzet (Rp)', width: 14, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Laba Kotor (Rp)', width: 14, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Modal (Rp)', width: 13, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Cash POS (Rp)', width: 13, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Kas Msk (Rp)', width: 12, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Kas Klr (Rp)', width: 12, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Ekspektasi (Rp)', width: 14, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Fisik Laci (Rp)', width: 13, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Selisih (Rp)', width: 13, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Pot. Tekor (Rp)', width: 13, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Upah Shift (Rp)', width: 14, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
+    { header: 'Personel Hadir & Status', width: 34, align: 'left' as const },
   ];
   cols.forEach((c, i) => {
     ws.getColumn(i + 1).width = c.width;

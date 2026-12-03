@@ -297,26 +297,114 @@ export function applySheetLayout(
     fitToHeight,
     ...(resolvedPrintTitles ? { printTitlesRow: resolvedPrintTitles } : {}),
     margins: {
-      left: 0.35,
-      right: 0.35,
-      top: 0.45,
-      bottom: 0.45,
-      header: 0.25,
-      footer: 0.25,
+      left: orientation === 'landscape' ? 0.25 : 0.35,
+      right: orientation === 'landscape' ? 0.25 : 0.35,
+      top: 0.4,
+      bottom: 0.4,
+      header: 0.2,
+      footer: 0.2,
     },
   };
 }
 
-function triggerBlobDownload(blob: Blob, safeFilename: string): void {
+export const XLSX_MIME_TYPE =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+export function isMobileDownloadBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+    navigator.userAgent,
+  );
+}
+
+/**
+ * Memicu unduhan Blob secara aman di desktop maupun HP (Android Chrome / iOS Safari).
+ * Jeda revokeObjectURL 60 detik mencegah error "Gagal memuat / Unduhan gagal" pada Download Manager HP.
+ */
+export function triggerBlobDownload(blob: Blob, safeFilename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = safeFilename;
+  link.rel = 'noopener';
   link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => {
+    link.remove();
+  }, 1500);
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 60_000);
+}
+
+export interface ServerExcelDownloadResult {
+  ok: boolean;
+  filename?: string;
+  truncated?: string;
+  maxRows?: string;
+  error?: string;
+  usedNativeMobileDownload?: boolean;
+}
+
+/**
+ * Mengunduh file Excel dari endpoint server (/api/admin/export...) secara aman lintas desktop & HP:
+ * - Di HP (Android/iOS/WebView WA): gunakan unduhan HTTP attachment langsung agar tidak terblokir
+ *   oleh batasan blob: URL di browser mobile & tidak membebani RAM HP.
+ * - Di Desktop: gunakan fetch + Blob dengan jeda revoke 60 detik dan baca header X-Export-Truncated.
+ */
+export async function downloadServerExcelFile(
+  url: string,
+  fallbackFilename: string,
+): Promise<ServerExcelDownloadResult> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, error: 'Perangkat sedang offline. Periksa koneksi internet lalu coba lagi.' };
+  }
+
+  if (isMobileDownloadBrowser()) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fallbackFilename;
+    link.rel = 'noopener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => link.remove(), 1500);
+    return {
+      ok: true,
+      filename: fallbackFilename,
+      usedNativeMobileDownload: true,
+    };
+  }
+
+  const res = await fetch(url, { credentials: 'include', cache: 'no-store' });
+  if (!res.ok) {
+    let errMsg = `Export gagal (${res.status})`;
+    try {
+      const errJson = (await res.json()) as { error?: string };
+      if (errJson.error) errMsg = errJson.error;
+    } catch {
+      // non-JSON response
+    }
+    return { ok: false, error: errMsg };
+  }
+
+  const disposition = res.headers.get('Content-Disposition') ?? '';
+  const match = /filename="?([^";\r\n]+)"?/i.exec(disposition);
+  const filename = match?.[1] || fallbackFilename;
+  const truncated = (res.headers.get('X-Export-Truncated') ?? '').trim();
+  const maxRows = (res.headers.get('X-Export-Max-Rows') ?? '10.000').trim();
+
+  const arrayBuffer = await res.arrayBuffer();
+  const blob = new Blob([arrayBuffer], { type: XLSX_MIME_TYPE });
+  triggerBlobDownload(blob, filename);
+
+  return {
+    ok: true,
+    filename,
+    truncated: truncated || undefined,
+    maxRows,
+  };
 }
 
 /**

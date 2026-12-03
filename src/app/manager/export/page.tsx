@@ -16,6 +16,7 @@ import {
   BarChart3,
   FileText,
 } from 'lucide-react';
+import { downloadServerExcelFile } from '@/lib/utils/exportSelectedExcel';
 
 // ─── Types ────────────────────────────────────────────────────
 type ExportType = 'sales_report' | 'payroll_slips' | 'full' | 'transactions' | 'products' | 'employees';
@@ -441,6 +442,7 @@ export default function ExportPage() {
     type: string;
     at: string;
     filename: string;
+    directUrl: string;
     truncated?: string;
     maxRows?: string;
   } | null>(null);
@@ -468,35 +470,25 @@ export default function ExportPage() {
     label: string,
     fallbackPrefix: string,
   ): Promise<void> {
-    const res = await fetch(url);
-    if (!res.ok) {
-      const json = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(json.error ?? `Export gagal (${res.status})`);
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setError('Tanggal awal tidak boleh setelah tanggal akhir.');
       return;
     }
 
-    const disposition = res.headers.get('Content-Disposition') ?? '';
-    const match = /filename="?([^"]+)"?/.exec(disposition);
-    const filename = match?.[1] ?? `${fallbackPrefix}-${getTodayWibClient()}.xlsx`;
-    const truncated = (res.headers.get('X-Export-Truncated') ?? '').trim();
-    const maxRows = (res.headers.get('X-Export-Max-Rows') ?? EXPORT_MAX_ROWS_LABEL).trim();
-
-    const blob = await res.blob();
-    const objUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = objUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(objUrl);
+    const fallbackFilename = `${fallbackPrefix}-${getTodayWibClient()}.xlsx`;
+    const result = await downloadServerExcelFile(url, fallbackFilename);
+    if (!result.ok) {
+      setError(result.error ?? 'Export Excel gagal dibuat.');
+      return;
+    }
 
     setLastExport({
       type: label,
-      filename,
+      filename: result.filename ?? fallbackFilename,
+      directUrl: url,
       at: new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }),
-      truncated: truncated || undefined,
-      maxRows,
+      truncated: result.truncated,
+      maxRows: result.maxRows ?? EXPORT_MAX_ROWS_LABEL,
     });
   }
 
@@ -739,8 +731,15 @@ export default function ExportPage() {
             >
               <CheckCircle2 size={15} style={{ flexShrink: 0 }} />
               <span>
-                <strong>{lastExport.type}</strong> (<code>{lastExport.filename}</code>) berhasil diunduh pada{' '}
-                {lastExport.at}.
+                <strong>{lastExport.type}</strong> (<code>{lastExport.filename}</code>) diproses pada{' '}
+                {lastExport.at}.{' '}
+                <a
+                  href={lastExport.directUrl}
+                  download={lastExport.filename}
+                  style={{ fontWeight: 700, textDecoration: 'underline', color: 'inherit' }}
+                >
+                  Unduh ulang langsung
+                </a>
               </span>
             </div>
 

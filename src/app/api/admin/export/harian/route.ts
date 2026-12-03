@@ -45,6 +45,8 @@ import {
 import { resolveShiftSessionsBatch } from '@/lib/services/activeShiftService';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const SQL_IN_CHUNK_SIZE = 1_500;
 
@@ -711,15 +713,16 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const periodSlug = dateFrom || dateTo ? 'custom' : range.period;
     const filename = `skema-harian-wiramart-${periodSlug}-${dateSlug}.xlsx`;
 
-    return new NextResponse(buffer, {
+    return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Content-Disposition': `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
         'Content-Length': String(buffer.byteLength),
+        'X-Content-Type-Options': 'nosniff',
         'X-Export-Max-Rows': String(EXPORT_MAX_ROWS),
         'X-Export-Truncated': isShiftTruncated ? 'Shift' : '',
-        'Cache-Control': 'no-store',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
       },
     });
   } catch (err: unknown) {

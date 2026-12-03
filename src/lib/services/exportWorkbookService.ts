@@ -171,12 +171,12 @@ export function applyServerPageSetup(
     fitToHeight: 0,
     ...(printTitlesRow ? { printTitlesRow } : {}),
     margins: {
-      left: 0.35,
-      right: 0.35,
-      top: 0.45,
-      bottom: 0.45,
-      header: 0.25,
-      footer: 0.25,
+      left: orientation === 'landscape' ? 0.25 : 0.35,
+      right: orientation === 'landscape' ? 0.25 : 0.35,
+      top: 0.4,
+      bottom: 0.4,
+      header: 0.2,
+      footer: 0.2,
     },
   };
 }

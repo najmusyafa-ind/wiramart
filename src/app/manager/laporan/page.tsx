@@ -20,7 +20,7 @@ import {
   Receipt,
 } from 'lucide-react';
 import type { PeriodKey, MonthlyBreakdownRow } from '@/lib/finance/report';
-import { todayWibSlug } from '@/lib/utils/exportSelectedExcel';
+import { downloadServerExcelFile, todayWibSlug } from '@/lib/utils/exportSelectedExcel';
 import RekapHarian from './RekapHarian';
 import BiayaOperasionalPanel from './BiayaOperasionalPanel';
 import TutupBukuModal from './TutupBukuModal';
@@ -467,38 +467,18 @@ export default function LaporanPage() {
 
   async function downloadServerExcel(url: string, fallbackName: string): Promise<void> {
     setExportNotice('');
-    const res = await fetch(url);
-    if (!res.ok) {
-      let msg = 'Gagal mengunduh file Excel.';
-      try {
-        const errJson = (await res.json()) as { error?: string };
-        if (errJson.error) msg = errJson.error;
-      } catch {
-        // non-JSON response
-      }
-      setExportNotice(msg);
+    const result = await downloadServerExcelFile(url, fallbackName);
+    if (!result.ok) {
+      setExportNotice(result.error ?? 'Gagal mengunduh file Excel.');
       return;
     }
 
-    const truncatedHeader = res.headers.get('X-Export-Truncated')?.trim() ?? '';
+    const truncatedHeader = result.truncated ?? '';
     const truncated =
       truncatedHeader !== '' &&
       truncatedHeader !== '0' &&
       truncatedHeader.toLowerCase() !== 'false';
-    const maxRows = res.headers.get('X-Export-Max-Rows') ?? '10.000';
-    const disposition = res.headers.get('Content-Disposition') ?? '';
-    const nameMatch = /filename="?([^";\r\n]+)"?/i.exec(disposition);
-    const filename = nameMatch?.[1] || fallbackName;
-
-    const blob = await res.blob();
-    const blobUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = blobUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(blobUrl);
+    const maxRows = result.maxRows ?? '10.000';
 
     if (truncated) {
       setExportNotice(

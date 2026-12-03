@@ -30,6 +30,7 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 type ExportType = 'sales_report' | 'payroll_slips' | BackupExportType;
 const VALID_TYPES: readonly ExportType[] = [
@@ -108,9 +109,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       status: 200,
       headers: {
         'Content-Type': mimeType,
-        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Content-Disposition': `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
         'Content-Length': String(result.buffer.byteLength),
-        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
         'X-Export-Max-Rows': String(EXPORT_MAX_ROWS),
         'X-Export-Truncated': result.truncatedSheets.join(', '),
       },

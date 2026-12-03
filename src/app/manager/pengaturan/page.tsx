@@ -287,10 +287,11 @@ export default function PengaturanPage() {
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
+      a.rel = 'noopener';
       document.body.appendChild(a);
       a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
+      setTimeout(() => a.remove(), 1500);
+      setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
 
       setBackupFeedback({
         type: 'success',
