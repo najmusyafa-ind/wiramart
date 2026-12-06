@@ -1,12 +1,15 @@
 // =============================================================
 // GET /api/admin/laporan/rekap-supplier
-// Rekap Penjualan & Setoran per Supplier Luar (Opsi A)
-// Validasi Zod + requireManager() Guard + Delegasi ke supplierPriorityService
+// Rekap Penjualan & Setoran per Supplier Titipan
+// Akses: MANAGER (penuh + margin), ADMIN_SHIFT / GUDANG / KASIR (tanpa kolom margin toko)
 // =============================================================
 
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { requireManager } from '@/lib/utils/auth';
+import { and, eq, isNull } from 'drizzle-orm';
+import { db } from '@/lib/db/client';
+import { admins, employees } from '@/lib/db/schema';
+import { verifyJwt } from '@/lib/utils/auth';
 import { apiOk, apiError, AppError } from '@/lib/utils/helpers';
 import { getSupplierSalesRecap } from '@/lib/services/supplierPriorityService';
 
@@ -24,7 +27,32 @@ const querySchema = z.object({
 
 export async function GET(req: NextRequest): Promise<Response> {
   try {
-    await requireManager();
+    const payload = await verifyJwt(req);
+    if (!payload || (payload.role !== 'admin' && payload.role !== 'employee')) {
+      return apiError('Unauthorized: Silakan login terlebih dahulu.', 'UNAUTHORIZED', 401);
+    }
+
+    let isManager = false;
+    if (payload.role === 'admin') {
+      const [adm] = await db
+        .select({ id: admins.id, role: admins.role })
+        .from(admins)
+        .where(and(eq(admins.id, payload.sub), eq(admins.isActive, true), isNull(admins.deletedAt)))
+        .limit(1);
+      if (!adm) {
+        return apiError('Akun admin tidak aktif.', 'FORBIDDEN', 403);
+      }
+      isManager = adm.role === 'MANAGER';
+    } else {
+      const [emp] = await db
+        .select({ id: employees.id })
+        .from(employees)
+        .where(and(eq(employees.id, payload.sub), eq(employees.isActive, true), isNull(employees.deletedAt)))
+        .limit(1);
+      if (!emp) {
+        return apiError('Akun petugas tidak aktif.', 'FORBIDDEN', 403);
+      }
+    }
 
     const { searchParams } = new URL(req.url);
     const parsed = querySchema.safeParse({
@@ -43,7 +71,52 @@ export async function GET(req: NextRequest): Promise<Response> {
     }
 
     const report = await getSupplierSalesRecap(parsed.data);
-    return apiOk(report);
+
+    // Manager melihat margin penuh; Admin Shift / Gudang / Kasir fokus pada unit laku, sisa, & nominal setor supplier
+    if (isManager) {
+      return apiOk({ ...report, canViewMargin: true });
+    }
+
+    return apiOk({
+      startDate: report.startDate,
+      endDate: report.endDate,
+      canViewMargin: false,
+      summary: {
+        totalSuppliers: report.summary.totalSuppliers,
+        totalProducts: report.summary.totalProducts,
+        totalQtyTerjual: report.summary.totalQtyTerjual,
+        totalQtySisaSekarang: report.summary.totalQtySisaSekarang,
+        totalSetorRp: report.summary.totalSetorRp,
+        totalOmzetRp: report.summary.totalOmzetRp,
+      },
+      bySupplier: report.bySupplier.map((s) => ({
+        supplierId: s.supplierId,
+        supplierName: s.supplierName,
+        productCount: s.productCount,
+        qtyMasukPeriode: s.qtyMasukPeriode,
+        qtyTerjual: s.qtyTerjual,
+        qtySisaSekarang: s.qtySisaSekarang,
+        totalSetorRp: s.totalSetorRp,
+        totalOmzetRp: s.totalOmzetRp,
+        txCount: s.txCount,
+      })),
+      rows: report.rows.map((r) => ({
+        supplierId: r.supplierId,
+        supplierName: r.supplierName,
+        productId: r.productId,
+        productName: r.productName,
+        unit: r.unit,
+        qtyMasukPeriode: r.qtyMasukPeriode,
+        qtyMasukTotal: r.qtyMasukTotal,
+        qtyTerjual: r.qtyTerjual,
+        qtySisaSekarang: r.qtySisaSekarang,
+        avgUnitCostRp: r.avgUnitCostRp,
+        totalSetorRp: r.totalSetorRp,
+        totalOmzetRp: r.totalOmzetRp,
+        txCount: r.txCount,
+      })),
+      suppliersList: report.suppliersList,
+    });
   } catch (err: unknown) {
     if (err instanceof AppError) {
       return apiError(err.message, err.code, err.statusCode);

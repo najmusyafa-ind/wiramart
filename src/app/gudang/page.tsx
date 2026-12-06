@@ -41,6 +41,7 @@ import {
 import PenerimaanBarangSection from './components/PenerimaanBarangSection';
 import FEFOActionSection from './components/FEFOActionSection';
 import NotaBelanjaPanel from '@/features/portal/nota-belanja/NotaBelanjaPanel';
+import RekapSupplierPanel from '@/features/portal/laporan/RekapSupplierPanel';
 
 // ── Tipe Data Frontend ─────────────────────────────────────────
 
@@ -162,7 +163,7 @@ const warehouseDataMemCache = new Map<string, WarehousePayloadData>();
 
 function makeWarehouseCacheKey(targetFilter: string, targetSearch: string): string {
   const filterParam =
-    targetFilter === 'aktivitas' || targetFilter === 'penerimaan' || targetFilter === 'nota_belanja'
+    targetFilter === 'aktivitas' || targetFilter === 'penerimaan' || targetFilter === 'nota_belanja' || targetFilter === 'setoran_supplier'
       ? 'semua'
       : targetFilter;
   return `${filterParam}::${targetSearch.trim().toLowerCase()}`;
@@ -239,9 +240,9 @@ export default function GudangPortalPage() {
 
   // State Filter & Pencarian
   const [search, setSearch] = useState('');
-  const [activeTab, setActiveTab] = useState<'semua' | 'kritis' | 'fefo' | 'perishable' | 'habis' | 'aktivitas' | 'penerimaan' | 'nota_belanja'>('semua');
+  const [activeTab, setActiveTab] = useState<'semua' | 'kritis' | 'fefo' | 'perishable' | 'habis' | 'aktivitas' | 'penerimaan' | 'nota_belanja' | 'setoran_supplier'>('semua');
 
-  function handleSelectTab(nextTab: 'semua' | 'kritis' | 'fefo' | 'perishable' | 'habis' | 'aktivitas' | 'penerimaan' | 'nota_belanja') {
+  function handleSelectTab(nextTab: 'semua' | 'kritis' | 'fefo' | 'perishable' | 'habis' | 'aktivitas' | 'penerimaan' | 'nota_belanja' | 'setoran_supplier') {
     setActiveTab(nextTab);
     const cached = warehouseDataMemCache.get(makeWarehouseCacheKey(nextTab, search));
     if (cached) {
@@ -421,7 +422,7 @@ export default function GudangPortalPage() {
   const fetchWarehouseData = useCallback(
     async (targetFilter: string, targetSearch: string, signal?: AbortSignal) => {
       const filterParam =
-        targetFilter === 'aktivitas' || targetFilter === 'penerimaan' || targetFilter === 'nota_belanja'
+        targetFilter === 'aktivitas' || targetFilter === 'penerimaan' || targetFilter === 'nota_belanja' || targetFilter === 'setoran_supplier'
           ? 'semua'
           : targetFilter;
       const res = await fetch(
@@ -1642,8 +1643,8 @@ export default function GudangPortalPage() {
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab !== 'penerimaan' && activeTab !== 'fefo' && activeTab !== 'nota_belanja'}
-              className={`rep-tab${activeTab !== 'penerimaan' && activeTab !== 'fefo' && activeTab !== 'nota_belanja' ? ' active' : ''}`}
+              aria-selected={activeTab !== 'penerimaan' && activeTab !== 'fefo' && activeTab !== 'nota_belanja' && activeTab !== 'setoran_supplier'}
+              className={`rep-tab${activeTab !== 'penerimaan' && activeTab !== 'fefo' && activeTab !== 'nota_belanja' && activeTab !== 'setoran_supplier' ? ' active' : ''}`}
               onClick={() => handleSelectTab('semua')}
             >
               <span>Stok &amp; Produk</span>
@@ -1724,9 +1725,19 @@ export default function GudangPortalPage() {
             >
               <span>Nota Belanja</span>
             </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'setoran_supplier'}
+              className={`rep-tab${activeTab === 'setoran_supplier' ? ' active' : ''}`}
+              onClick={() => handleSelectTab('setoran_supplier')}
+            >
+              <span>Setoran Supplier</span>
+            </button>
           </div>
 
-          {activeTab !== 'penerimaan' && activeTab !== 'fefo' && activeTab !== 'nota_belanja' && (
+          {activeTab !== 'penerimaan' && activeTab !== 'fefo' && activeTab !== 'nota_belanja' && activeTab !== 'setoran_supplier' && (
             <div className="rep-chip-bar" role="group" aria-label="Filter daftar stok">
               {[
                 { id: 'semua', label: summary ? `Semua (${summary.totalSku})` : 'Semua' },
@@ -1947,6 +1958,8 @@ export default function GudangPortalPage() {
           <FEFOActionSection onBadgeUpdate={() => loadData(activeTab, search)} />
         ) : activeTab === 'nota_belanja' ? (
           <NotaBelanjaPanel portalRole="GUDANG" />
+        ) : activeTab === 'setoran_supplier' ? (
+          <RekapSupplierPanel portalRole={employee?.actorRole === 'MANAGER' ? 'MANAGER' : 'GUDANG'} />
         ) : (
           /* ── TAB KONTEN 2: LIST PRODUK GUDANG & RADAR FEFO ── */
           <section>
@@ -2142,26 +2155,26 @@ export default function GudangPortalPage() {
                           {item.supplierPriority && item.supplierPriority.externalSupplierQty > 0 && (
                             <div
                               style={{
-                                marginTop: 5,
+                                marginTop: 4,
                                 display: 'inline-flex',
                                 flexWrap: 'wrap',
                                 alignItems: 'center',
-                                gap: 6,
-                                padding: '3px 8px',
-                                borderRadius: 6,
-                                backgroundColor: 'hsl(42 96% 91%)',
-                                border: '1px solid hsl(38 92% 62%)',
+                                gap: 5,
+                                padding: '2px 7px',
+                                borderRadius: 5,
+                                backgroundColor: 'hsl(42 92% 93%)',
+                                border: '1px solid hsl(38 80% 72%)',
                                 fontSize: '0.68rem',
                                 fontWeight: 700,
-                                color: 'hsl(32 95% 26%)',
+                                color: 'hsl(32 88% 26%)',
                               }}
                             >
                               <span>
-                                JUAL DULU: {item.supplierPriority.primarySupplierName ?? 'Supplier Luar'} ({item.supplierPriority.externalSupplierQty} {item.unit})
+                                Titipan: {item.supplierPriority.primarySupplierName ?? 'Supplier'} ({item.supplierPriority.externalSupplierQty} {item.unit})
                               </span>
                               {item.supplierPriority.ownStockQty > 0 && (
-                                <span style={{ fontWeight: 600, color: '#475569' }}>
-                                  · Stok Wiramart: {item.supplierPriority.ownStockQty} {item.unit}
+                                <span style={{ fontWeight: 500, color: '#64748b' }}>
+                                  · Wiramart {item.supplierPriority.ownStockQty}
                                 </span>
                               )}
                             </div>
@@ -2494,7 +2507,7 @@ export default function GudangPortalPage() {
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: 4 }}>
-                    Urutan batch di bawah ini mendahulukan stok titipan / supplier luar terlebih dahulu, lalu berdasarkan tanggal kedaluwarsa terdekat (FEFO). Kasir POS akan memotong batch Prioritas 1 lebih dulu.
+                    Stok titipan terjual lebih dulu, dilanjutkan tanggal expired terdekat (FEFO).
                   </div>
 
                   {productBatches.map((b, idx) => {
@@ -2541,7 +2554,7 @@ export default function GudangPortalPage() {
                                     padding: '1px 6px',
                                   }}
                                 >
-                                  Supplier: {b.supplierName}
+                                  Titipan: {b.supplierName}
                                 </span>
                               ) : (
                                 <span
@@ -2555,7 +2568,7 @@ export default function GudangPortalPage() {
                                     padding: '1px 6px',
                                   }}
                                 >
-                                  Stok Wiramart
+                                  Wiramart
                                 </span>
                               )}
                               {isFirstActive ? (
@@ -3221,28 +3234,25 @@ export default function GudangPortalPage() {
                   );
                 })()}
 
-                {/* Input Opsional: Titipan / Supplier Luar (Kosong = Kulakan Wiramart Sendiri) */}
+                {/* Input Opsional: Supplier Titipan */}
                 <div>
                   <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                    Titipan / Supplier Luar{' '}
-                    <span style={{ color: '#64748b', fontWeight: 500 }}>
-                      (Opsional — kosongkan jika kulakan Wiramart sendiri)
-                    </span>
+                    Supplier Titipan <span style={{ color: '#64748b', fontWeight: 500 }}>(Opsional)</span>
                   </label>
                   <input
                     type="text"
                     list="gudang-suppliers-datalist"
                     value={restockSupplierName}
                     onChange={(e) => setRestockSupplierName(e.target.value)}
-                    placeholder="Ketik / pilih nama supplier jika barang titipan luar"
+                    placeholder="Kosongkan jika stok Wiramart"
                     maxLength={200}
                     style={{
                       width: '100%',
                       minHeight: 44,
                       padding: '10px 12px',
                       borderRadius: 10,
-                      border: restockSupplierName.trim() ? '1.5px solid hsl(38 92% 50%)' : '1px solid #cbd5e1',
-                      backgroundColor: restockSupplierName.trim() ? 'hsl(42 96% 97%)' : '#ffffff',
+                      border: restockSupplierName.trim() ? '1.5px solid hsl(38 80% 56%)' : '1px solid #cbd5e1',
+                      backgroundColor: restockSupplierName.trim() ? 'hsl(42 92% 97%)' : '#ffffff',
                       fontSize: '0.95rem',
                     }}
                   />
@@ -3250,21 +3260,21 @@ export default function GudangPortalPage() {
                     <div
                       style={{
                         marginTop: 8,
-                        padding: '10px 12px',
-                        borderRadius: 10,
-                        backgroundColor: 'hsl(42 96% 94%)',
-                        border: '1px solid hsl(38 92% 65%)',
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        backgroundColor: 'hsl(42 92% 95%)',
+                        border: '1px solid hsl(38 80% 72%)',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: 8,
+                        gap: 6,
                       }}
                     >
-                      <div style={{ fontSize: '0.73rem', fontWeight: 700, color: 'hsl(32 95% 26%)', lineHeight: 1.4 }}>
-                        Mode Prioritas Aktif: Stok dari <strong>{restockSupplierName.trim()}</strong> otomatis didahulukan saat jual di kasir &amp; masuk rekap setoran supplier.
+                      <div style={{ fontSize: '0.71rem', fontWeight: 600, color: 'hsl(32 88% 26%)' }}>
+                        Dijual duluan di kasir &amp; tercatat di Setoran Supplier.
                       </div>
                       <div>
-                        <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                          Harga Setor / Beli ke Supplier per {selectedProduct.unit} (Rp, opsional)
+                        <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
+                          Harga setor per {selectedProduct.unit} (Rp, opsional)
                         </label>
                         <input
                           type="number"
@@ -3272,15 +3282,15 @@ export default function GudangPortalPage() {
                           max={100000000}
                           value={restockSupplierCost}
                           onChange={(e) => setRestockSupplierCost(e.target.value)}
-                          placeholder="Kosongkan jika sama dengan modal default produk"
+                          placeholder="Kosongkan jika sama dengan modal default"
                           style={{
                             width: '100%',
-                            minHeight: 40,
+                            minHeight: 38,
                             padding: '8px 10px',
                             borderRadius: 8,
                             border: '1px solid #cbd5e1',
                             backgroundColor: '#ffffff',
-                            fontSize: '0.9rem',
+                            fontSize: '0.88rem',
                           }}
                         />
                       </div>
@@ -3841,14 +3851,14 @@ export default function GudangPortalPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                      Titipan / Supplier Luar (Opsional — kosongkan jika milik Wiramart)
+                      Supplier Titipan (Opsional)
                     </label>
                     <input
                       type="text"
                       list="gudang-suppliers-datalist"
                       value={newProdSupplier}
                       onChange={(e) => setNewProdSupplier(e.target.value)}
-                      placeholder="Kosongkan jika milik Wiramart"
+                      placeholder="Kosongkan jika stok Wiramart"
                       style={{
                         width: '100%',
                         minHeight: 40,

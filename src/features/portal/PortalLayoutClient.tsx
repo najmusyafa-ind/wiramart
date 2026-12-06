@@ -46,6 +46,7 @@ import {
   Sparkles,
   ShoppingBag,
   Receipt,
+  Truck,
 } from 'lucide-react';
 
 async function requestModStatusData(signal?: AbortSignal) {
@@ -107,6 +108,12 @@ function buildPortalNavItems(adminRole: 'MANAGER' | 'ADMIN_SHIFT'): NavItem[] {
       label: 'Nota Belanja',
       href: `${basePath}/nota-belanja`,
       icon: <Receipt size={18} aria-hidden="true" />,
+      section: 'Produk & Gudang',
+    },
+    {
+      label: 'Setoran Supplier',
+      href: `${basePath}/setoran-supplier`,
+      icon: <Truck size={18} aria-hidden="true" />,
       section: 'Produk & Gudang',
     },
     {

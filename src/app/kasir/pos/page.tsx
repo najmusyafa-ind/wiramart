@@ -7,13 +7,14 @@ import {
   ShoppingCart, Search, Plus, Minus, Trash2, Banknote,
   CheckCircle, X, Loader2, Package, LogOut, ArrowLeftRight,
   User, AlertTriangle, ScanLine, ChevronRight,
-  Receipt, Calculator, Utensils, KeyRound, Zap, Send, Lock, Eye, EyeOff,
+  Receipt, Calculator, Utensils, KeyRound, Zap, Send, Lock, Eye, EyeOff, Truck,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import KalkulatorPecahan, { type DenominasiMap } from './KalkulatorPecahan';
 import KasGerakModal, { type GraceRecalcResult } from './KasGerakModal';
 import SisaMakananModal from './SisaMakananModal';
 import TitipanHarianModal from './TitipanHarianModal';
+import RekapSupplierPanel from '@/features/portal/laporan/RekapSupplierPanel';
 import {
   getBundlePriceDisplay,
   getHourWib,
@@ -236,28 +237,25 @@ function ProductCard({
       )}
       {!isOut && product.supplierPriority && product.supplierPriority.externalSupplierQty > 0 && (
         <div
+          title={`Titipan ${product.supplierPriority.primarySupplierName ?? 'Supplier'} (${product.supplierPriority.externalSupplierQty} ${product.unit}) — stok Wiramart ${product.supplierPriority.ownStockQty} ${product.unit}`}
           style={{
             marginTop: 4,
             width: '100%',
-            padding: '4px 6px',
-            borderRadius: 6,
-            backgroundColor: 'hsl(42 96% 91%)',
-            border: '1px solid hsl(38 92% 60%)',
-            color: 'hsl(32 95% 24%)',
-            fontSize: '0.64rem',
-            fontWeight: 800,
-            lineHeight: 1.3,
+            padding: '2px 6px',
+            borderRadius: 5,
+            backgroundColor: 'hsl(42 92% 93%)',
+            border: '1px solid hsl(38 80% 72%)',
+            color: 'hsl(32 88% 26%)',
+            fontSize: '0.66rem',
+            fontWeight: 700,
+            lineHeight: 1.35,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
             textAlign: 'left',
           }}
         >
-          <div>
-            JUAL DULU: {product.supplierPriority.primarySupplierName ?? 'Supplier Luar'} ({product.supplierPriority.externalSupplierQty})
-          </div>
-          {product.supplierPriority.ownStockQty > 0 && (
-            <div style={{ fontWeight: 600, color: '#475569', marginTop: 1 }}>
-              Cadangan Wiramart: {product.supplierPriority.ownStockQty} {product.unit}
-            </div>
-          )}
+          Titipan: {product.supplierPriority.primarySupplierName ?? 'Supplier'} ({product.supplierPriority.externalSupplierQty})
         </div>
       )}
     </button>
@@ -1326,24 +1324,24 @@ function SuccessModal({
             <div
               role="status"
               style={{
-                padding: '10px 12px',
+                padding: '8px 10px',
                 borderRadius: 'var(--radius-md)',
-                backgroundColor: 'hsl(42 96% 92%)',
-                border: '1.5px solid hsl(38 92% 55%)',
-                color: 'hsl(32 95% 22%)',
-                fontSize: '0.78rem',
-                lineHeight: 1.45,
+                backgroundColor: 'hsl(42 92% 94%)',
+                border: '1px solid hsl(38 80% 68%)',
+                color: 'hsl(32 88% 24%)',
+                fontSize: '0.76rem',
+                lineHeight: 1.4,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 6,
+                gap: 4,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800 }}>
-                <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-                <span>Info Stok Supplier (Untuk Kasir)</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
+                <AlertTriangle size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+                <span>Titipan Habis</span>
               </div>
               {supplierAlerts.map((al, idx) => (
-                <div key={`${al.productId}-${al.supplierId}-${idx}`} style={{ fontWeight: 600 }}>
+                <div key={`${al.productId}-${al.supplierId}-${idx}`}>
                   {al.message}
                 </div>
               ))}
@@ -1849,6 +1847,7 @@ export default function PosPage() {
   const [showKasGerak, setShowKasGerak] = useState(false);
   const [showSisaMakanan, setShowSisaMakanan] = useState(false);
   const [showTitipanModal, setShowTitipanModal] = useState(false);
+  const [showSetoranSupplierModal, setShowSetoranSupplierModal] = useState(false);
   const [titipanBannerDismissed, setTitipanBannerDismissed] = useState(false);
   const [titipanReminder, setTitipanReminder] = useState<{
     shouldRemind: boolean;
@@ -3594,36 +3593,35 @@ export default function PosPage() {
         </div>
       )}
 
-      {/* ── Banner Transisi Stok Supplier (Non-blocking, muncul setelah struk ditutup saat stok supplier habis) ── */}
+      {/* ── Banner Transisi Stok Supplier (muncul setelah struk ditutup) ── */}
       {!showSuccess && supplierTransitionBanner.length > 0 && (
         <div
           role="status"
           aria-live="polite"
           style={{
             position: 'fixed',
-            bottom: scanToast ? 'calc(var(--space-8) + 56px)' : 'var(--space-6)',
+            bottom: scanToast ? 'calc(var(--space-8) + 52px)' : 'var(--space-5)',
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 1950,
-            width: 'min(92vw, 520px)',
-            background: 'hsl(42 96% 93%)',
-            color: 'hsl(32 95% 22%)',
-            border: '1.5px solid hsl(38 92% 55%)',
-            borderRadius: 'var(--radius-lg)',
-            padding: '10px 14px',
-            boxShadow: 'var(--shadow-xl)',
+            width: 'min(92vw, 460px)',
+            background: 'hsl(42 92% 95%)',
+            color: 'hsl(32 88% 24%)',
+            border: '1px solid hsl(38 80% 66%)',
+            borderRadius: 'var(--radius-md)',
+            padding: '8px 12px',
+            boxShadow: 'var(--shadow-lg)',
             display: 'flex',
-            alignItems: 'flex-start',
+            alignItems: 'center',
             justifyContent: 'space-between',
             gap: 10,
-            fontSize: '0.78rem',
-            lineHeight: 1.4,
+            fontSize: '0.76rem',
+            lineHeight: 1.35,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-            <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <strong style={{ fontSize: '0.8rem' }}>Pindah Rak — Stok Supplier Habis</strong>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               {supplierTransitionBanner.map((al, idx) => (
                 <span key={`${al.productId}-${al.supplierId}-${idx}`}>{al.message}</span>
               ))}
@@ -3642,7 +3640,7 @@ export default function PosPage() {
               flexShrink: 0,
             }}
           >
-            <X size={16} aria-hidden="true" />
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
       )}
@@ -4560,6 +4558,25 @@ export default function PosPage() {
                 </button>
               )}
 
+              <button
+                type="button"
+                className="pos-drawer-link"
+                onClick={() => {
+                  setShowKasirMenu(false);
+                  setShowSetoranSupplierModal(true);
+                }}
+                style={{ textAlign: 'left' }}
+              >
+                <div className="pos-drawer-icon-box" style={{ background: 'hsl(42 92% 91%)', color: 'hsl(32 88% 30%)' }}>
+                  <Truck size={20} />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <div className="pos-drawer-link-title">Setoran Supplier</div>
+                  <div className="pos-drawer-link-sub">Cek unit laku &amp; nominal setor supplier</div>
+                </div>
+                <ChevronRight size={18} style={{ color: 'var(--color-text-muted)' }} />
+              </button>
+
               {session?.shift && (
                 <button
                   type="button"
@@ -4763,6 +4780,68 @@ export default function PosPage() {
           applyGraceUpdateToTutupResult(graceUpdate);
         }}
       />
+
+      {showSetoranSupplierModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Setoran Supplier"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1300,
+            backgroundColor: 'rgba(15, 23, 42, 0.58)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '12px',
+            backdropFilter: 'blur(4px)',
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowSetoranSupplierModal(false);
+          }}
+        >
+          <div
+            className="card"
+            style={{
+              width: '100%',
+              maxWidth: 960,
+              maxHeight: '90dvh',
+              overflowY: 'auto',
+              margin: 0,
+              padding: '16px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 12,
+                paddingBottom: 8,
+                borderBottom: '1px solid var(--color-border)',
+              }}
+            >
+              <strong style={{ fontSize: '0.95rem' }}>Setoran Supplier</strong>
+              <button
+                type="button"
+                onClick={() => setShowSetoranSupplierModal(false)}
+                aria-label="Tutup Setoran Supplier"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  padding: 4,
+                  color: 'var(--color-text-muted)',
+                }}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+            <RekapSupplierPanel portalRole="KASIR" />
+          </div>
+        </div>
+      )}
 
       {/* ── Modal Cut-Off Sisa Makanan Jam 15:00 ────────────────── */}
       <SisaMakananModal

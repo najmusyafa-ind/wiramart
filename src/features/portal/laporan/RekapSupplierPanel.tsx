@@ -25,15 +25,25 @@ function getTodayWibDate(): string {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
 }
 
+type SupplierRecapPayload = Omit<SupplierSalesRecapResult, 'summary' | 'bySupplier' | 'rows'> & {
+  canViewMargin?: boolean;
+  summary: Omit<SupplierSalesRecapResult['summary'], 'totalMarginRp'> & { totalMarginRp?: number };
+  bySupplier: Array<Omit<SupplierSalesRecapResult['bySupplier'][number], 'totalMarginRp'> & { totalMarginRp?: number }>;
+  rows: Array<Omit<SupplierSalesRecapResult['rows'][number], 'totalMarginRp'> & { totalMarginRp?: number }>;
+};
+
 type RecapFetchResult =
-  | { ok: true; data: SupplierSalesRecapResult }
+  | { ok: true; data: SupplierRecapPayload }
   | { ok: false; error: string };
+
+type RekapSupplierPortalRole = 'MANAGER' | 'ADMIN_SHIFT' | 'GUDANG' | 'KASIR';
 
 async function requestSupplierRecap(
   startDate: string,
   endDate: string,
   supplierId: string,
   searchQuery: string,
+  portalRole: RekapSupplierPortalRole,
   signal?: AbortSignal,
 ): Promise<RecapFetchResult> {
   const params = new URLSearchParams({
@@ -43,10 +53,16 @@ async function requestSupplierRecap(
     ...(searchQuery.trim() ? { search: searchQuery.trim() } : {}),
   });
 
-  const res = await fetch(`/api/admin/laporan/rekap-supplier?${params}`, { signal });
+  const scopeHeader =
+    portalRole === 'GUDANG' ? 'gudang' : portalRole === 'KASIR' ? 'kasir' : 'admin';
+
+  const res = await fetch(`/api/admin/laporan/rekap-supplier?${params}`, {
+    signal,
+    headers: { 'x-portal-scope': scopeHeader },
+  });
   const json = (await res.json()) as {
     success?: boolean;
-    data?: SupplierSalesRecapResult;
+    data?: SupplierRecapPayload;
     error?: string;
   };
   if (res.ok && json.success && json.data) {
@@ -55,7 +71,11 @@ async function requestSupplierRecap(
   return { ok: false, error: json.error ?? 'Gagal memuat rekap setoran supplier.' };
 }
 
-export default function RekapSupplierPanel() {
+export default function RekapSupplierPanel({
+  portalRole = 'MANAGER',
+}: {
+  portalRole?: RekapSupplierPortalRole;
+}) {
   const [todayWib] = useState(getTodayWibDate);
   const [startDate, setStartDate] = useState(() => `${getTodayWibDate().slice(0, 7)}-01`);
   const [endDate, setEndDate] = useState(getTodayWibDate);
@@ -66,14 +86,15 @@ export default function RekapSupplierPanel() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [data, setData] = useState<SupplierSalesRecapResult | null>(null);
+  const [data, setData] = useState<SupplierRecapPayload | null>(null);
+  const showMargin = portalRole === 'MANAGER' && data?.canViewMargin !== false;
 
   const fetchRecap = useCallback(
     async (start: string, end: string, supId = supplierId, q = search) => {
       setLoading(true);
       setError(null);
       try {
-        const result = await requestSupplierRecap(start, end, supId, q);
+        const result = await requestSupplierRecap(start, end, supId, q, portalRole);
         if (result.ok) {
           setData(result.data);
         } else {
@@ -85,13 +106,13 @@ export default function RekapSupplierPanel() {
         setLoading(false);
       }
     },
-    [supplierId, search],
+    [supplierId, search, portalRole],
   );
 
   useEffect(() => {
     const controller = new AbortController();
     const initialStart = `${todayWib.slice(0, 7)}-01`;
-    requestSupplierRecap(initialStart, todayWib, '', '', controller.signal)
+    requestSupplierRecap(initialStart, todayWib, '', '', portalRole, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
         if (result.ok) {
@@ -111,7 +132,7 @@ export default function RekapSupplierPanel() {
       });
 
     return () => controller.abort();
-  }, [todayWib]);
+  }, [todayWib, portalRole]);
 
   function handlePresetChange(next: 'today' | '7days' | 'month') {
     setPreset(next);
@@ -149,7 +170,7 @@ export default function RekapSupplierPanel() {
       'Harga Setor Rata-rata (Rp)',
       'Total Setor Supplier (Rp)',
       'Omzet Terjual (Rp)',
-      'Margin Wiramart (Rp)',
+      ...(showMargin ? ['Margin Wiramart (Rp)'] : []),
       'Jumlah Struk',
     ];
     const rows = data.rows.map((r) => [
@@ -162,7 +183,7 @@ export default function RekapSupplierPanel() {
       r.avgUnitCostRp,
       r.totalSetorRp,
       r.totalOmzetRp,
-      r.totalMarginRp,
+      ...(showMargin ? [r.totalMarginRp ?? 0] : []),
       r.txCount,
     ]);
     downloadCsvBlob(
@@ -206,10 +227,10 @@ export default function RekapSupplierPanel() {
               }}
             >
               <Truck size={18} aria-hidden="true" style={{ color: 'hsl(32 95% 42%)' }} />
-              <span>Rekap Terjual &amp; Setoran Supplier Luar</span>
+              <span>Setoran Supplier</span>
             </h2>
             <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
-              Menghitung otomatis unit laku dari batch titipan / supplier luar (transaksi selesai, bebas transaksi VOID &amp; uji coba).
+              Rekap unit laku, sisa stok, dan total setor per supplier.
             </p>
           </div>
 
@@ -461,7 +482,9 @@ export default function RekapSupplierPanel() {
               {formatRupiah(data.summary.totalSetorRp)}
             </div>
             <div style={{ fontSize: '0.7rem', color: 'hsl(32 70% 35%)' }}>
-              Margin Wiramart: {formatRupiah(data.summary.totalMarginRp)}
+              {showMargin && data.summary.totalMarginRp !== undefined
+                ? `Margin Wiramart: ${formatRupiah(data.summary.totalMarginRp)}`
+                : 'Dibayar sesuai unit laku'}
             </div>
           </div>
 
@@ -496,7 +519,7 @@ export default function RekapSupplierPanel() {
                   <th style={{ padding: '8px 10px', textAlign: 'right' }}>Sisa Stok</th>
                   <th style={{ padding: '8px 10px', textAlign: 'right' }}>Total Setor</th>
                   <th style={{ padding: '8px 10px', textAlign: 'right' }}>Omzet</th>
-                  <th style={{ padding: '8px 10px', textAlign: 'right' }}>Margin Toko</th>
+                  {showMargin && <th style={{ padding: '8px 10px', textAlign: 'right' }}>Margin Toko</th>}
                 </tr>
               </thead>
               <tbody>
@@ -514,9 +537,11 @@ export default function RekapSupplierPanel() {
                       {formatRupiah(sup.totalSetorRp)}
                     </td>
                     <td style={{ padding: '9px 10px', textAlign: 'right' }}>{formatRupiah(sup.totalOmzetRp)}</td>
-                    <td style={{ padding: '9px 10px', textAlign: 'right', color: '#15803d', fontWeight: 600 }}>
-                      {formatRupiah(sup.totalMarginRp)}
-                    </td>
+                    {showMargin && (
+                      <td style={{ padding: '9px 10px', textAlign: 'right', color: '#15803d', fontWeight: 600 }}>
+                        {formatRupiah(sup.totalMarginRp ?? 0)}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -537,7 +562,7 @@ export default function RekapSupplierPanel() {
           </div>
         ) : !data || data.rows.length === 0 ? (
           <div style={{ padding: '28px 12px', textAlign: 'center', fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
-            Belum ada stok atau penjualan dari supplier luar pada periode ini. Untuk mencatat stok titipan, isi kolom &ldquo;Titipan / Supplier Luar&rdquo; saat Restok Cepat atau Tambah Produk di portal Gudang.
+            Belum ada data supplier titipan pada periode ini.
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
@@ -552,7 +577,7 @@ export default function RekapSupplierPanel() {
                   <th style={{ padding: '8px 10px', textAlign: 'right' }}>Setor/Unit</th>
                   <th style={{ padding: '8px 10px', textAlign: 'right' }}>Total Setor</th>
                   <th style={{ padding: '8px 10px', textAlign: 'right' }}>Omzet</th>
-                  <th style={{ padding: '8px 10px', textAlign: 'right' }}>Margin</th>
+                  {showMargin && <th style={{ padding: '8px 10px', textAlign: 'right' }}>Margin</th>}
                 </tr>
               </thead>
               <tbody>
@@ -586,9 +611,11 @@ export default function RekapSupplierPanel() {
                     <td style={{ padding: '8px 10px', textAlign: 'right' }}>
                       {formatRupiah(r.totalOmzetRp)}
                     </td>
-                    <td style={{ padding: '8px 10px', textAlign: 'right', color: '#15803d', fontWeight: 600 }}>
-                      {formatRupiah(r.totalMarginRp)}
-                    </td>
+                    {showMargin && (
+                      <td style={{ padding: '8px 10px', textAlign: 'right', color: '#15803d', fontWeight: 600 }}>
+                        {formatRupiah(r.totalMarginRp ?? 0)}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

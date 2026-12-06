@@ -237,7 +237,7 @@ export async function POST(req: NextRequest) {
         ? ` (${parsed.data.qtyAdd} beli + ${parsed.data.bonusQty} bonus gratis)`
         : '';
     const supplierText = result.supplierName
-      ? ` [Prioritas Jual Dulu: ${result.supplierName}]`
+      ? ` (titipan ${result.supplierName})`
       : '';
 
     const { effectiveCostPrice, ...safeResult } = result;

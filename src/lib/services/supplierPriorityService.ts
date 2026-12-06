@@ -234,20 +234,12 @@ export function planBatchDeductions<T extends PrioritizableBatch>(params: {
     const leftForSupplier = supplierRemaining.get(supplierId) ?? 0;
     if (leftForSupplier > 0) continue;
 
-    const supplierName = supplierNameMap.get(supplierId) ?? 'Supplier Luar';
+    const supplierName = supplierNameMap.get(supplierId) ?? 'Supplier';
     const isSplit = ownQtyUsed > 0;
-    let message: string;
-
-    if (isSplit) {
-      message =
-        remainingOwnQty > 0
-          ? `Stok "${productName}" milik ${supplierName} HABIS (${usedQty} ${unit} dari ${supplierName} + ${ownQtyUsed} ${unit} dari stok Wiramart). Keluarkan sisa stok Wiramart (${remainingOwnQty} ${unit}) ke rak depan.`
-          : `Stok "${productName}" milik ${supplierName} HABIS (${usedQty} ${unit} dari ${supplierName} + ${ownQtyUsed} ${unit} dari stok Wiramart).`;
-    } else if (remainingOwnQty > 0) {
-      message = `Stok "${productName}" milik ${supplierName} HABIS. Keluarkan stok Wiramart (${remainingOwnQty} ${unit}) ke rak depan.`;
-    } else {
-      message = `Stok "${productName}" milik ${supplierName} HABIS terjual.`;
-    }
+    const message =
+      remainingOwnQty > 0
+        ? `${productName} (${supplierName}) habis — keluarkan stok Wiramart (${remainingOwnQty} ${unit}).`
+        : `${productName} (${supplierName}) habis.`;
 
     supplierAlerts.push({
       productId,
