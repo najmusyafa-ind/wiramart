@@ -31,6 +31,30 @@ declare class BarcodeDetector {
 
 // ── Types ──────────────────────────────────────────────────────
 type Category = { id: string; name: string };
+type SupplierPriorityInfo = {
+  externalSupplierQty: number;
+  ownStockQty: number;
+  primarySupplierName: string | null;
+  externalSuppliers: Array<{
+    supplierId: string;
+    supplierName: string;
+    qty: number;
+  }>;
+};
+
+type SupplierTransitionAlert = {
+  productId: string;
+  productName: string;
+  unit: string;
+  supplierId: string;
+  supplierName: string;
+  kind: 'DEPLETED' | 'SPLIT_AND_DEPLETED';
+  supplierQtyUsed: number;
+  ownQtyUsed: number;
+  remainingOwnQty: number;
+  message: string;
+};
+
 type Product = {
   id: string;
   name: string;
@@ -42,6 +66,7 @@ type Product = {
   categoryName: string | null;
   photoUrl: string | null;
   isPerishable?: boolean | null;
+  supplierPriority?: SupplierPriorityInfo | null;
   // v3.0 Diskon Darurat FEFO
   discountPolicyId?: string | null;
   discountBarcode?: string | null;
@@ -207,6 +232,32 @@ function ProductCard({
         <div className="pos-product-stock">
           Stok: {product.stockQty} {product.unit}
           {product.isPerishable ? ' • Makanan Harian' : ''}
+        </div>
+      )}
+      {!isOut && product.supplierPriority && product.supplierPriority.externalSupplierQty > 0 && (
+        <div
+          style={{
+            marginTop: 4,
+            width: '100%',
+            padding: '4px 6px',
+            borderRadius: 6,
+            backgroundColor: 'hsl(42 96% 91%)',
+            border: '1px solid hsl(38 92% 60%)',
+            color: 'hsl(32 95% 24%)',
+            fontSize: '0.64rem',
+            fontWeight: 800,
+            lineHeight: 1.3,
+            textAlign: 'left',
+          }}
+        >
+          <div>
+            JUAL DULU: {product.supplierPriority.primarySupplierName ?? 'Supplier Luar'} ({product.supplierPriority.externalSupplierQty})
+          </div>
+          {product.supplierPriority.ownStockQty > 0 && (
+            <div style={{ fontWeight: 600, color: '#475569', marginTop: 1 }}>
+              Cadangan Wiramart: {product.supplierPriority.ownStockQty} {product.unit}
+            </div>
+          )}
         </div>
       )}
     </button>
@@ -1184,7 +1235,7 @@ function PaymentModal({
 function SuccessModal({
   invoiceNumber, total, change, method, kasirName,
   storeName, storeAddress, storePhone,
-  items, payments, onClose,
+  items, payments, supplierAlerts, onClose,
 }: {
   invoiceNumber: string;
   total: number;
@@ -1196,6 +1247,7 @@ function SuccessModal({
   storePhone: string;
   items: { name: string; qty: number; price: number }[];
   payments?: SplitPaymentDetail[];
+  supplierAlerts?: SupplierTransitionAlert[];
   onClose: () => void;
 }) {
   const uid = useId();
@@ -1269,6 +1321,34 @@ function SuccessModal({
                 : 'Pembayaran QRIS'}
             </p>
           </div>
+
+          {supplierAlerts && supplierAlerts.length > 0 && (
+            <div
+              role="status"
+              style={{
+                padding: '10px 12px',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: 'hsl(42 96% 92%)',
+                border: '1.5px solid hsl(38 92% 55%)',
+                color: 'hsl(32 95% 22%)',
+                fontSize: '0.78rem',
+                lineHeight: 1.45,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800 }}>
+                <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+                <span>Info Stok Supplier (Untuk Kasir)</span>
+              </div>
+              {supplierAlerts.map((al, idx) => (
+                <div key={`${al.productId}-${al.supplierId}-${idx}`} style={{ fontWeight: 600 }}>
+                  {al.message}
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* ── STRUK / RECEIPT ─────────────────── */}
           <div
@@ -1829,7 +1909,9 @@ export default function PosPage() {
     storeAddress: string;
     storePhone: string;
     payments?: SplitPaymentDetail[];
+    supplierAlerts?: SupplierTransitionAlert[];
   } | null>(null);
+  const [supplierTransitionBanner, setSupplierTransitionBanner] = useState<SupplierTransitionAlert[]>([]);
   const [shiftDuration, setShiftDuration] = useState('');
   const [showPosScanner, setShowPosScanner] = useState(false);
   const [scanToast, setScanToast] = useState<string | null>(null);
@@ -2519,12 +2601,19 @@ export default function PosPage() {
           ? 'SPLIT'
           : (payments?.[0]?.paymentMethod ?? paymentMethod);
       setPaymentMethod(resolvedMethod);
+      const txSupplierAlerts: SupplierTransitionAlert[] = Array.isArray(json.data.supplierAlerts)
+        ? json.data.supplierAlerts
+        : [];
+      if (txSupplierAlerts.length > 0) {
+        setSupplierTransitionBanner(txSupplierAlerts);
+      }
       setLastTx({
         invoiceNumber: json.data.invoiceNumber,
         total: json.data.grossAmount,
         change: json.data.changeAmount,
         method: resolvedMethod,
         payments: json.data.payments ?? payments,
+        supplierAlerts: txSupplierAlerts,
         items: currentCart.map((i) => ({ name: i.name, qty: i.qty, price: parseFloat(i.sellingPrice) })),
         kasirName:    session?.employee?.fullName ?? 'Kasir',
         storeName:    session?.store?.name    ?? 'WIRAMART UNPERBA',
@@ -3505,6 +3594,59 @@ export default function PosPage() {
         </div>
       )}
 
+      {/* ── Banner Transisi Stok Supplier (Non-blocking, muncul hanya saat stok supplier habis) ── */}
+      {supplierTransitionBanner.length > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            bottom: scanToast ? 'calc(var(--space-8) + 56px)' : 'var(--space-6)',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1950,
+            width: 'min(92vw, 520px)',
+            background: 'hsl(42 96% 93%)',
+            color: 'hsl(32 95% 22%)',
+            border: '1.5px solid hsl(38 92% 55%)',
+            borderRadius: 'var(--radius-lg)',
+            padding: '10px 14px',
+            boxShadow: 'var(--shadow-xl)',
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: 10,
+            fontSize: '0.78rem',
+            lineHeight: 1.4,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+            <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <strong style={{ fontSize: '0.8rem' }}>Pindah Rak — Stok Supplier Habis</strong>
+              {supplierTransitionBanner.map((al, idx) => (
+                <span key={`${al.productId}-${al.supplierId}-${idx}`}>{al.message}</span>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSupplierTransitionBanner([])}
+            aria-label="Tutup pengingat stok supplier"
+            style={{
+              background: 'none',
+              border: 'none',
+              color: 'inherit',
+              cursor: 'pointer',
+              padding: 4,
+              flexShrink: 0,
+            }}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* ── Scan Toast ────────────────────────────────────── */}
       {scanToast && (
         <div style={{
@@ -4293,6 +4435,7 @@ export default function PosPage() {
           storePhone={lastTx.storePhone}
           items={lastTx.items}
           payments={lastTx.payments}
+          supplierAlerts={lastTx.supplierAlerts}
           onClose={() => setShowSuccess(false)}
         />
       )}

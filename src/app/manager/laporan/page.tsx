@@ -18,6 +18,7 @@ import {
   Lock,
   Boxes,
   Receipt,
+  Truck,
 } from 'lucide-react';
 import type { PeriodKey, MonthlyBreakdownRow } from '@/lib/finance/report';
 import { downloadServerExcelFile, todayWibSlug } from '@/lib/utils/exportSelectedExcel';
@@ -25,6 +26,7 @@ import RekapHarian from './RekapHarian';
 import BiayaOperasionalPanel from './BiayaOperasionalPanel';
 import TutupBukuModal from './TutupBukuModal';
 import LaporanMutasiStokSection from '@/features/portal/laporan/LaporanMutasiStokSection';
+import RekapSupplierPanel from '@/features/portal/laporan/RekapSupplierPanel';
 import RekapKasir from './RekapKasir';
 import RekapShift from '@/features/portal/laporan/RekapShift';
 import TransaksiQrisPanel from '@/features/portal/laporan/TransaksiQrisPanel';
@@ -325,7 +327,7 @@ export default function LaporanPage() {
   const uid = useId();
   const [mainTab, setMainTab] = useState<'keuangan' | 'shift_gaji' | 'transaksi_qris' | 'stok_log' | 'nota_belanja'>('keuangan');
   const [shiftSubTab, setShiftSubTab] = useState<'slip_shift' | 'harian_shift' | 'rekap_kasir'>('slip_shift');
-  const [stokLogSubTab, setStokLogSubTab] = useState<'mutasi_stok' | 'log_sistem'>('mutasi_stok');
+  const [stokLogSubTab, setStokLogSubTab] = useState<'mutasi_stok' | 'rekap_supplier' | 'log_sistem'>('mutasi_stok');
   const [period, setPeriod] = useState<PeriodKey>('daily');
   const [useCustomDates, setUseCustomDates] = useState(false);
   const [showCustomPicker, setShowCustomPicker] = useState(false);
@@ -370,6 +372,9 @@ export default function LaporanPage() {
           } else if (tabParam === 'mutasi' || tabParam === 'mutasi_stok' || tabParam === 'stok_log') {
             setMainTab('stok_log');
             setStokLogSubTab('mutasi_stok');
+          } else if (tabParam === 'rekap_supplier' || tabParam === 'setoran_supplier' || tabParam === 'supplier') {
+            setMainTab('stok_log');
+            setStokLogSubTab('rekap_supplier');
           } else if (tabParam === 'jejak_transaksi' || tabParam === 'log_sistem') {
             setMainTab('stok_log');
             setStokLogSubTab('log_sistem');
@@ -867,6 +872,16 @@ export default function LaporanPage() {
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={stokLogSubTab === 'rekap_supplier'}
+                  onClick={() => setStokLogSubTab('rekap_supplier')}
+                  className={`rep-seg-btn${stokLogSubTab === 'rekap_supplier' ? ' active' : ''}`}
+                >
+                  <Truck size={14} aria-hidden="true" />
+                  <span>Setoran Supplier</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={stokLogSubTab === 'log_sistem'}
                   onClick={() => setStokLogSubTab('log_sistem')}
                   className={`rep-seg-btn${stokLogSubTab === 'log_sistem' ? ' active' : ''}`}
@@ -876,7 +891,13 @@ export default function LaporanPage() {
                 </button>
               </div>
             </div>
-            {stokLogSubTab === 'mutasi_stok' ? <LaporanMutasiStokSection /> : <JejakTransaksiPanel />}
+            {stokLogSubTab === 'mutasi_stok' ? (
+              <LaporanMutasiStokSection />
+            ) : stokLogSubTab === 'rekap_supplier' ? (
+              <RekapSupplierPanel />
+            ) : (
+              <JejakTransaksiPanel />
+            )}
           </div>
         ) : mainTab === 'nota_belanja' ? (
           <NotaBelanjaPanel portalRole="MANAGER" onOpexSynced={reloadData} />

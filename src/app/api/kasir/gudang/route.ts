@@ -15,6 +15,7 @@ import {
   getWarehouseSummary,
   getWarehouseProducts,
   getActiveWarehouseCategories,
+  getActiveWarehouseSuppliers,
   getWarehouseApprovalNotifications,
   restockProductByWarehouse,
   getWarehouseActivityLogs,
@@ -109,11 +110,12 @@ export async function GET(req: NextRequest) {
     : 'semua';
 
   try {
-    const [summary, productsResult, activities, categoriesList, approvalNotifications] = await Promise.all([
+    const [summary, productsResult, activities, categoriesList, suppliersList, approvalNotifications] = await Promise.all([
       getWarehouseSummary(),
       getWarehouseProducts({ search, filter, limit: 500 }),
       getWarehouseActivityLogs(50),
       getActiveWarehouseCategories(),
+      getActiveWarehouseSuppliers(),
       getWarehouseApprovalNotifications(payload.role === 'employee' ? payload.sub : undefined),
     ]);
 
@@ -124,6 +126,7 @@ export async function GET(req: NextRequest) {
       total: productsResult.total,
       activities,
       categories: categoriesList,
+      suppliers: suppliersList,
       approvalNotifications,
     });
   } catch (error) {
@@ -137,6 +140,14 @@ const restockSchema = z.object({
   productId: z.string().uuid('ID produk tidak valid'),
   qtyAdd: z.number().int().min(1, 'Jumlah restock minimal 1').max(100_000, 'Maksimal 100.000'),
   bonusQty: z.number().int().min(0, 'Qty bonus tidak boleh negatif').max(100_000).optional().default(0),
+  unitCostPrice: z.number().min(0, 'Harga beli/setor tidak boleh negatif').max(100_000_000).optional(),
+  supplierId: z.string().uuid('ID supplier tidak valid').optional().nullable(),
+  supplierName: z
+    .string()
+    .max(200, 'Nama supplier maksimal 200 karakter')
+    .optional()
+    .nullable()
+    .transform((v) => (v && v.trim() !== '' ? v.trim() : null)),
   expiryDate: z
     .union([
       z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal kedaluwarsa harus YYYY-MM-DD'),
@@ -211,6 +222,9 @@ export async function POST(req: NextRequest) {
       productId: parsed.data.productId,
       qtyAdd: parsed.data.qtyAdd,
       bonusQty: parsed.data.bonusQty,
+      unitCostPrice: parsed.data.unitCostPrice,
+      supplierId: parsed.data.supplierId ?? null,
+      supplierName: parsed.data.supplierName ?? null,
       expiryDate: parsed.data.expiryDate,
       batchCode: parsed.data.batchCode,
       notes: parsed.data.notes,
@@ -222,12 +236,18 @@ export async function POST(req: NextRequest) {
       parsed.data.bonusQty > 0
         ? ` (${parsed.data.qtyAdd} beli + ${parsed.data.bonusQty} bonus gratis)`
         : '';
+    const supplierText = result.supplierName
+      ? ` [Prioritas Jual Dulu: ${result.supplierName}]`
+      : '';
+
+    const { effectiveCostPrice, ...safeResult } = result;
 
     return apiOk(
       {
-        ...result,
+        ...safeResult,
+        ...(payload.role === 'admin' ? { effectiveCostPrice } : {}),
         mode: 'APPROVED_DIRECT',
-        message: `Restock +${result.qtyDiff}${bonusText} ${result.productName} berhasil masuk ke stok Kasir & Gudang.`,
+        message: `Restock +${result.qtyDiff}${bonusText} ${result.productName}${supplierText} berhasil masuk ke stok Kasir & Gudang.`,
       },
       201,
     );

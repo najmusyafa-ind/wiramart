@@ -64,6 +64,17 @@ type WarehouseSummary = {
   perishableSku?: number;
 };
 
+type WarehouseSupplierPriority = {
+  externalSupplierQty: number;
+  ownStockQty: number;
+  primarySupplierName: string | null;
+  externalSuppliers: Array<{
+    supplierId: string;
+    supplierName: string;
+    qty: number;
+  }>;
+};
+
 type WarehouseProduct = {
   id: string;
   name: string;
@@ -78,6 +89,7 @@ type WarehouseProduct = {
   nearestExpiryDate: string | null;
   expiryUrgency: 'EXPIRED' | 'CRITICAL' | 'WARNING' | 'SAFE' | 'NONE';
   activeBatchesCount: number;
+  supplierPriority?: WarehouseSupplierPriority | null;
 };
 
 type ActivityLog = {
@@ -132,6 +144,7 @@ type WarehousePayloadData = {
   items: WarehouseProduct[];
   activities: ActivityLog[];
   categories?: Array<{ id: string; name: string }>;
+  suppliers?: Array<{ id: string; name: string }>;
   approvalNotifications?: ApprovalNotificationsData;
 };
 
@@ -176,6 +189,9 @@ export default function GudangPortalPage() {
   );
   const [categoriesList, setCategoriesList] = useState<Array<{ id: string; name: string }>>(
     () => initialCache?.categories ?? [],
+  );
+  const [suppliersList, setSuppliersList] = useState<Array<{ id: string; name: string }>>(
+    () => initialCache?.suppliers ?? [],
   );
   const [approvalNotifs, setApprovalNotifs] = useState<ApprovalNotificationsData | null>(
     () => initialCache?.approvalNotifications ?? null,
@@ -233,6 +249,9 @@ export default function GudangPortalPage() {
       setSummary(cached.summary);
       setProducts(cached.items);
       setActivities(cached.activities);
+      if (cached.suppliers) {
+        setSuppliersList(cached.suppliers);
+      }
       if (cached.approvalNotifications) {
         setApprovalNotifs(cached.approvalNotifications);
       }
@@ -248,6 +267,8 @@ export default function GudangPortalPage() {
   const [selectedProduct, setSelectedProduct] = useState<WarehouseProduct | null>(null);
   const [restockQty, setRestockQty] = useState<number>(1);
   const [restockBonusQty, setRestockBonusQty] = useState<number>(0);
+  const [restockSupplierName, setRestockSupplierName] = useState<string>('');
+  const [restockSupplierCost, setRestockSupplierCost] = useState<string>('');
   const [expiryDate, setExpiryDate] = useState<string>('');
   const [restockNoExpiry, setRestockNoExpiry] = useState(false);
   const [batchCode, setBatchCode] = useState<string>('');
@@ -281,6 +302,8 @@ export default function GudangPortalPage() {
   const [productBatches, setProductBatches] = useState<Array<{
     id: string;
     batchCode: string;
+    supplierId?: string | null;
+    supplierName?: string | null;
     currentQty: number;
     initialQty: number;
     expiryDate: string | null;
@@ -309,7 +332,19 @@ export default function GudangPortalPage() {
       });
       const j = await res.json();
       if (j.success && j.data?.batches) {
-        setProductBatches(j.data.batches);
+        const sorted = [...j.data.batches].sort((a, b) => {
+          const aActive = a.currentQty > 0 ? 0 : 1;
+          const bActive = b.currentQty > 0 ? 0 : 1;
+          if (aActive !== bActive) return aActive - bActive;
+          const aSup = a.supplierId ? 0 : 1;
+          const bSup = b.supplierId ? 0 : 1;
+          if (aSup !== bSup) return aSup - bSup;
+          if (a.expiryDate && b.expiryDate) return a.expiryDate.localeCompare(b.expiryDate);
+          if (a.expiryDate && !b.expiryDate) return -1;
+          if (!a.expiryDate && b.expiryDate) return 1;
+          return 0;
+        });
+        setProductBatches(sorted);
       }
     } catch {
       // silent
@@ -372,6 +407,9 @@ export default function GudangPortalPage() {
       setActivities(data.activities);
       if (data.categories) {
         setCategoriesList(data.categories);
+      }
+      if (data.suppliers) {
+        setSuppliersList(data.suppliers);
       }
       if (data.approvalNotifications) {
         setApprovalNotifs(data.approvalNotifications);
@@ -513,6 +551,8 @@ export default function GudangPortalPage() {
     setSelectedProduct(prod);
     setRestockQty(1);
     setRestockBonusQty(0);
+    setRestockSupplierName('');
+    setRestockSupplierCost('');
     setRestockNoExpiry(defaultSkip);
     setExpiryDate(prod.isPerishable ? getTodayWibStr() : '');
     setBatchCode('');
@@ -803,6 +843,19 @@ export default function GudangPortalPage() {
     setSubmittingRestock(true);
     setErrorMsg(null);
 
+    const cleanSupplier = restockSupplierName.trim() || null;
+    const parsedSupplierCost =
+      cleanSupplier && restockSupplierCost.trim() !== ''
+        ? Number(restockSupplierCost)
+        : undefined;
+    if (
+      parsedSupplierCost !== undefined &&
+      (!Number.isFinite(parsedSupplierCost) || parsedSupplierCost < 0)
+    ) {
+      alert('Harga setor / beli supplier harus berupa angka 0 atau lebih.');
+      return;
+    }
+
     try {
       const sendRestock = async (confirmDuplicate: boolean) =>
         fetch('/api/kasir/gudang', {
@@ -812,6 +865,8 @@ export default function GudangPortalPage() {
             productId: selectedProduct.id,
             qtyAdd: Number(restockQty),
             bonusQty: Math.max(0, Math.floor(Number(restockBonusQty || 0))),
+            ...(parsedSupplierCost !== undefined ? { unitCostPrice: parsedSupplierCost } : {}),
+            supplierName: cleanSupplier,
             expiryDate: effectiveRestockExpiry,
             batchCode: batchCode.trim() ? batchCode.trim() : null,
             notes: notes.trim() ? notes.trim() : null,
@@ -2084,6 +2139,33 @@ export default function GudangPortalPage() {
                           <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>
                             {item.categoryName} &bull; Barcode: {item.barcode || 'Non-barcode'}
                           </div>
+                          {item.supplierPriority && item.supplierPriority.externalSupplierQty > 0 && (
+                            <div
+                              style={{
+                                marginTop: 5,
+                                display: 'inline-flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '3px 8px',
+                                borderRadius: 6,
+                                backgroundColor: 'hsl(42 96% 91%)',
+                                border: '1px solid hsl(38 92% 62%)',
+                                fontSize: '0.68rem',
+                                fontWeight: 700,
+                                color: 'hsl(32 95% 26%)',
+                              }}
+                            >
+                              <span>
+                                JUAL DULU: {item.supplierPriority.primarySupplierName ?? 'Supplier Luar'} ({item.supplierPriority.externalSupplierQty} {item.unit})
+                              </span>
+                              {item.supplierPriority.ownStockQty > 0 && (
+                                <span style={{ fontWeight: 600, color: '#475569' }}>
+                                  · Stok Wiramart: {item.supplierPriority.ownStockQty} {item.unit}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         {/* Indikator Stok Badge */}
@@ -2412,7 +2494,7 @@ export default function GudangPortalPage() {
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: 4 }}>
-                    Urutan batch di bawah ini disusun otomatis berdasarkan tanggal kedaluwarsa terdekat (First Expired, First Out). Kasir POS akan memotong batch prioritas pertama terlebih dahulu.
+                    Urutan batch di bawah ini mendahulukan stok titipan / supplier luar terlebih dahulu, lalu berdasarkan tanggal kedaluwarsa terdekat (FEFO). Kasir POS akan memotong batch Prioritas 1 lebih dulu.
                   </div>
 
                   {productBatches.map((b, idx) => {
@@ -2443,10 +2525,39 @@ export default function GudangPortalPage() {
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 6 }}>
                           <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <span style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>
                                 #{b.batchCode}
                               </span>
+                              {b.supplierName ? (
+                                <span
+                                  style={{
+                                    backgroundColor: 'hsl(42 96% 91%)',
+                                    color: 'hsl(32 95% 26%)',
+                                    border: '1px solid hsl(38 92% 62%)',
+                                    borderRadius: 4,
+                                    fontSize: '0.68rem',
+                                    fontWeight: 800,
+                                    padding: '1px 6px',
+                                  }}
+                                >
+                                  Supplier: {b.supplierName}
+                                </span>
+                              ) : (
+                                <span
+                                  style={{
+                                    backgroundColor: '#f1f5f9',
+                                    color: '#475569',
+                                    border: '1px solid #cbd5e1',
+                                    borderRadius: 4,
+                                    fontSize: '0.68rem',
+                                    fontWeight: 700,
+                                    padding: '1px 6px',
+                                  }}
+                                >
+                                  Stok Wiramart
+                                </span>
+                              )}
                               {isFirstActive ? (
                                 <span
                                   style={{
@@ -3110,6 +3221,73 @@ export default function GudangPortalPage() {
                   );
                 })()}
 
+                {/* Input Opsional: Titipan / Supplier Luar (Kosong = Kulakan Wiramart Sendiri) */}
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                    Titipan / Supplier Luar{' '}
+                    <span style={{ color: '#64748b', fontWeight: 500 }}>
+                      (Opsional — kosongkan jika kulakan Wiramart sendiri)
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    list="gudang-suppliers-datalist"
+                    value={restockSupplierName}
+                    onChange={(e) => setRestockSupplierName(e.target.value)}
+                    placeholder="Ketik / pilih nama supplier jika barang titipan luar"
+                    maxLength={200}
+                    style={{
+                      width: '100%',
+                      minHeight: 44,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: restockSupplierName.trim() ? '1.5px solid hsl(38 92% 50%)' : '1px solid #cbd5e1',
+                      backgroundColor: restockSupplierName.trim() ? 'hsl(42 96% 97%)' : '#ffffff',
+                      fontSize: '0.95rem',
+                    }}
+                  />
+                  {restockSupplierName.trim() !== '' && (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        backgroundColor: 'hsl(42 96% 94%)',
+                        border: '1px solid hsl(38 92% 65%)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ fontSize: '0.73rem', fontWeight: 700, color: 'hsl(32 95% 26%)', lineHeight: 1.4 }}>
+                        Mode Prioritas Aktif: Stok dari <strong>{restockSupplierName.trim()}</strong> otomatis didahulukan saat jual di kasir &amp; masuk rekap setoran supplier.
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                          Harga Setor / Beli ke Supplier per {selectedProduct.unit} (Rp, opsional)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100000000}
+                          value={restockSupplierCost}
+                          onChange={(e) => setRestockSupplierCost(e.target.value)}
+                          placeholder="Kosongkan jika sama dengan modal default produk"
+                          style={{
+                            width: '100%',
+                            minHeight: 40,
+                            padding: '8px 10px',
+                            borderRadius: 8,
+                            border: '1px solid #cbd5e1',
+                            backgroundColor: '#ffffff',
+                            fontSize: '0.9rem',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {/* Input Catatan Opsional */}
                 <div>
                   <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
@@ -3663,13 +3841,14 @@ export default function GudangPortalPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                      Nama Supplier (Opsional)
+                      Titipan / Supplier Luar (Opsional — kosongkan jika milik Wiramart)
                     </label>
                     <input
                       type="text"
+                      list="gudang-suppliers-datalist"
                       value={newProdSupplier}
                       onChange={(e) => setNewProdSupplier(e.target.value)}
-                      placeholder="Contoh: Toko Grosir Maju"
+                      placeholder="Kosongkan jika milik Wiramart"
                       style={{
                         width: '100%',
                         minHeight: 40,
@@ -4449,6 +4628,11 @@ export default function GudangPortalPage() {
           </div>
         </div>
       )}
+      <datalist id="gudang-suppliers-datalist">
+        {suppliersList.map((sup) => (
+          <option key={sup.id} value={sup.name} />
+        ))}
+      </datalist>
     </div>
   );
 }

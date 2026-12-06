@@ -19,12 +19,14 @@ import {
   getDashboardPathForRole,
   type PortalAdminRole,
 } from '@/lib/utils/routes';
+import { isIndexingEnabled, isPublicIndexablePath } from '@/lib/utils/seo';
 
 // Cookie names — WAJIB sinkron dengan lib/utils/auth.ts (Quad-Session)
 const ADMIN_ACCESS_COOKIE = 'sk_admin';
 const KASIR_ACCESS_COOKIE = 'sk_kasir';
 const GUDANG_ACCESS_COOKIE = 'sk_gudang';
 const STATIC_ASSET_REGEX = /\.(?:ico|png|jpg|jpeg|svg|webp|gif|css|js|map|txt|xml|webmanifest|woff2?)$/i;
+const GOOGLE_VERIFICATION_FILE_REGEX = /^\/google[a-f0-9]+\.html$/i;
 
 function getJwtSecret(): Uint8Array | null {
   const secret = process.env.JWT_SECRET;
@@ -99,7 +101,29 @@ async function getGudangPayload(request: NextRequest): Promise<KasirSessionPaylo
   return getEmployeePayloadByCookie(request, GUDANG_ACCESS_COOKIE);
 }
 
+function applyRobotsPolicyHeader(response: NextResponse, pathname: string): NextResponse {
+  if (!isIndexingEnabled() || !isPublicIndexablePath(pathname)) {
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  }
+  return response;
+}
+
 export async function proxy(request: NextRequest): Promise<NextResponse> {
+  const { pathname } = request.nextUrl;
+  const response = await handleProxy(request);
+  if (
+    pathname.startsWith('/_next') ||
+    pathname.startsWith('/api') ||
+    pathname.startsWith('/favicon') ||
+    STATIC_ASSET_REGEX.test(pathname) ||
+    GOOGLE_VERIFICATION_FILE_REGEX.test(pathname)
+  ) {
+    return response;
+  }
+  return applyRobotsPolicyHeader(response, pathname);
+}
+
+async function handleProxy(request: NextRequest): Promise<NextResponse> {
   const { pathname, search } = request.nextUrl;
 
   // --- Skip static files and API routes ---
@@ -107,7 +131,8 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     pathname.startsWith('/_next') ||
     pathname.startsWith('/api') ||
     pathname.startsWith('/favicon') ||
-    STATIC_ASSET_REGEX.test(pathname)
+    STATIC_ASSET_REGEX.test(pathname) ||
+    GOOGLE_VERIFICATION_FILE_REGEX.test(pathname)
   ) {
     return NextResponse.next();
   }

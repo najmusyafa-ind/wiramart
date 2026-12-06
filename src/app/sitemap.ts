@@ -1,11 +1,31 @@
 // =============================================================
 // Smartkasir Perwira — Sitemap Policy (App Router)
-// Selama aplikasi bertanda noindex (layout.tsx) & Disallow: / (robots.ts),
-// sitemap sengaja dikosongkan agar tidak mengekspos rute operasional internal.
+// Hanya mendaftarkan halaman publik (/, /order) pada environment produksi.
 // =============================================================
 
 import type { MetadataRoute } from 'next';
+import { getPublicSiteUrl, isIndexingEnabled } from '@/lib/utils/seo';
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return [];
+  if (!isIndexingEnabled()) {
+    return [];
+  }
+
+  const siteUrl = getPublicSiteUrl();
+  const now = new Date();
+
+  return [
+    {
+      url: `${siteUrl}/`,
+      lastModified: now,
+      changeFrequency: 'weekly',
+      priority: 1.0,
+    },
+    {
+      url: `${siteUrl}/order`,
+      lastModified: now,
+      changeFrequency: 'daily',
+      priority: 0.9,
+    },
+  ];
 }

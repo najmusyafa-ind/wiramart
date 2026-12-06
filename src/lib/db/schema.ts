@@ -427,6 +427,47 @@ export type TransactionItem = typeof transactionItems.$inferSelect;
 export type NewTransactionItem = typeof transactionItems.$inferInsert;
 
 // =============================================================
+// 8a. TRANSACTION_ITEM_BATCHES (Alokasi Deduksi Batch per Item Transaksi)
+// Mencatat batch & supplier mana yang terpotong saat penjualan untuk
+// prioritas stok supplier luar, rekap setoran supplier, dan pemulihan presisi saat VOID
+// =============================================================
+
+export const transactionItemBatches = pgTable(
+  'transaction_item_batches',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    transactionItemId: uuid('transaction_item_id')
+      .notNull()
+      .references(() => transactionItems.id, { onDelete: 'cascade' }),
+    transactionId: uuid('transaction_id')
+      .notNull()
+      .references(() => transactions.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id),
+    batchId: uuid('batch_id').references(() => stockBatches.id, { onDelete: 'set null' }),
+    supplierId: uuid('supplier_id').references(() => suppliers.id, { onDelete: 'set null' }),
+    qtyDeducted: integer('qty_deducted').notNull(),
+    unitCostPrice: decimal('unit_cost_price', { precision: 15, scale: 2 }).notNull().default('0'),
+    unitSellPrice: decimal('unit_sell_price', { precision: 15, scale: 2 }).notNull().default('0'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_tx_item_batches_tx').on(table.transactionId),
+    index('idx_tx_item_batches_item').on(table.transactionItemId),
+    index('idx_tx_item_batches_supplier_date')
+      .on(table.supplierId, table.createdAt.desc())
+      .where(sql`${table.supplierId} IS NOT NULL`),
+    index('idx_tx_item_batches_batch')
+      .on(table.batchId)
+      .where(sql`${table.batchId} IS NOT NULL`),
+  ],
+);
+
+export type TransactionItemBatch = typeof transactionItemBatches.$inferSelect;
+export type NewTransactionItemBatch = typeof transactionItemBatches.$inferInsert;
+
+// =============================================================
 // 8b. TRANSACTION_PAYMENTS (Pecahan Pembayaran per Transaksi)
 // Mendukung Split Payment (Campuran CASH + QRIS dalam 1 transaksi)
 // =============================================================
@@ -852,6 +893,7 @@ export const stockBatchesRelations = relations(stockBatches, ({ one, many }) => 
   adjustments: many(stockAdjustments),
   conditionReports: many(productConditionReports),
   discountPolicies: many(discountPolicies),
+  transactionItemBatches: many(transactionItemBatches),
 }));
 
 export const transactionsRelations = relations(transactions, ({ one, many }) => ({
@@ -868,6 +910,7 @@ export const transactionsRelations = relations(transactions, ({ one, many }) => 
     references: [admins.id],
   }),
   items: many(transactionItems),
+  itemBatches: many(transactionItemBatches),
   payments: many(transactionPayments),
 }));
 
@@ -878,7 +921,7 @@ export const transactionPaymentsRelations = relations(transactionPayments, ({ on
   }),
 }));
 
-export const transactionItemsRelations = relations(transactionItems, ({ one }) => ({
+export const transactionItemsRelations = relations(transactionItems, ({ one, many }) => ({
   transaction: one(transactions, {
     fields: [transactionItems.transactionId],
     references: [transactions.id],
@@ -886,6 +929,30 @@ export const transactionItemsRelations = relations(transactionItems, ({ one }) =
   product: one(products, {
     fields: [transactionItems.productId],
     references: [products.id],
+  }),
+  batchAllocations: many(transactionItemBatches),
+}));
+
+export const transactionItemBatchesRelations = relations(transactionItemBatches, ({ one }) => ({
+  transactionItem: one(transactionItems, {
+    fields: [transactionItemBatches.transactionItemId],
+    references: [transactionItems.id],
+  }),
+  transaction: one(transactions, {
+    fields: [transactionItemBatches.transactionId],
+    references: [transactions.id],
+  }),
+  product: one(products, {
+    fields: [transactionItemBatches.productId],
+    references: [products.id],
+  }),
+  batch: one(stockBatches, {
+    fields: [transactionItemBatches.batchId],
+    references: [stockBatches.id],
+  }),
+  supplier: one(suppliers, {
+    fields: [transactionItemBatches.supplierId],
+    references: [suppliers.id],
   }),
 }));
 
@@ -1516,6 +1583,7 @@ export const suppliersRelations = relations(suppliers, ({ one, many }) => ({
   }),
   receiveDrafts: many(stockReceiveDrafts),
   stockBatches: many(stockBatches),
+  transactionItemBatches: many(transactionItemBatches),
 }));
 
 // =============================================================

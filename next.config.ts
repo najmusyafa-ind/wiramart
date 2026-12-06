@@ -113,6 +113,16 @@ const nextConfig: NextConfig = {
             : []),
         ],
       },
+      {
+        // Kunci seluruh API dari mesin pencari
+        source: '/api/(.*)',
+        headers: [
+          {
+            key: 'X-Robots-Tag',
+            value: 'noindex, nofollow, noarchive',
+          },
+        ],
+      },
     ];
   },
 };

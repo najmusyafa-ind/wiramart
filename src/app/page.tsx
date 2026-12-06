@@ -277,7 +277,7 @@ export default function LandingPage() {
       {/* ── ANNOUNCEMENT BAR ─────────────────────────────────── */}
       <aside className="lp-announcement" aria-label="Informasi resmi kampus">
         <span className="lp-announcement__badge">RESMI</span>
-        <span>Unit Kegiatan Mahasiswa Kewirausahaan — Universitas Perwira M. Purbalingga (UNPERBA)</span>
+        <span>Unit Kegiatan Mahasiswa Kewirausahaan — Universitas Perwira Purbalingga (UNPERBA)</span>
         <Star size={12} aria-hidden="true" className="lp-announcement__star" />
       </aside>
 
@@ -435,7 +435,7 @@ export default function LandingPage() {
               </span>
               <span className="lp-hero__chip">
                 <GraduationCap size={12} aria-hidden="true" />
-                Universitas Perwira M. Purbalingga
+                Universitas Perwira Purbalingga
               </span>
               <span className="lp-hero__chip">
                 <Users size={12} aria-hidden="true" />
@@ -488,7 +488,7 @@ export default function LandingPage() {
                 </div>
                 <div>
                   <div className="lp-about__badge-title">UNPERBA</div>
-                  <div className="lp-about__badge-sub">Universitas Perwira M. Purbalingga</div>
+                  <div className="lp-about__badge-sub">Universitas Perwira Purbalingga</div>
                 </div>
               </div>
             </div>
@@ -504,7 +504,7 @@ export default function LandingPage() {
                 untuk <span className="lp-text-primary">Wirausahawan Muda</span> Indonesia
               </h2>
               <p className="lp-about__desc">
-                Berlokasi di jantung kota Purbalingga, <strong>Universitas Perwira M. Purbalingga (UNPERBA)</strong> adalah kampus yang berkomitmen mencetak lulusan unggul dan berjiwa wirausaha.
+                Berlokasi di jantung kota Purbalingga, <strong>Universitas Perwira Purbalingga (UNPERBA)</strong> adalah kampus yang berkomitmen mencetak lulusan unggul dan berjiwa wirausaha.
               </p>
               <p className="lp-about__desc">
                 Wiramart hadir sebagai unit bisnis riil di dalam kampus — sebuah ekosistem di mana mahasiswa bukan hanya belajar teori, melainkan langsung mempraktikkan manajemen ritel, keuangan digital, dan kepemimpinan organisasi.
@@ -553,7 +553,7 @@ export default function LandingPage() {
                 Solusi Terpadu Retail &amp; Pembinaan Kampus
               </h2>
               <p className="lp-section-desc">
-                Dirancang untuk memfasilitasi kebutuhan seluruh sivitas akademika Universitas Perwira M. Purbalingga.
+                Dirancang untuk memfasilitasi kebutuhan seluruh sivitas akademika Universitas Perwira Purbalingga.
               </p>
             </div>
 
@@ -695,7 +695,7 @@ export default function LandingPage() {
                 <span className="lp-footer__logo-text">WIRAMART UNPERBA</span>
               </div>
               <p className="lp-footer__brand-desc">
-                Unit Kegiatan Mahasiswa Kewirausahaan & Sistem Kasir Retail Digital Universitas Perwira M. Purbalingga.
+                Unit Kegiatan Mahasiswa Kewirausahaan & Sistem Kasir Retail Digital Universitas Perwira Purbalingga.
               </p>
               <div className="lp-footer__location">
                 <MapPin size={14} aria-hidden="true" />

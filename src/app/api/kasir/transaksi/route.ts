@@ -27,11 +27,16 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db/client';
-import { products, transactions, transactionItems, transactionPayments, shifts, stockBatches, transactionLogs, discountPolicies, discountBarcodes, employees } from '@/lib/db/schema';
+import { products, transactions, transactionItems, transactionItemBatches, transactionPayments, shifts, stockBatches, suppliers, transactionLogs, discountPolicies, discountBarcodes, employees } from '@/lib/db/schema';
 import { eq, and, isNull, inArray, gte, gt, asc, desc, sql } from 'drizzle-orm';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { getTodayWib } from '@/lib/utils/helpers';
 import { isCrossSessionPersistedShift } from '@/lib/services/activeShiftService';
+import {
+  sortBatchesWithSupplierPriority,
+  planBatchDeductions,
+  type SupplierTransitionAlert,
+} from '@/lib/services/supplierPriorityService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -653,15 +658,17 @@ export async function POST(req: NextRequest) {
     // ─────────────────────────────────────────────────────────────
     // Urutan lock deterministik (by productId) agar 2 transaksi dengan produk
     // sama tetapi urutan scan berbeda tidak saling deadlock.
-    const itemsByLockOrder = [...items].sort((a, b) => {
-      if (a.productId !== b.productId) {
-        return a.productId < b.productId ? -1 : 1;
-      }
-      // Prioritaskan item berdiskon agar lebih dulu mengambil batch promonya sebelum item harga normal
-      const aDiscountRank = a.discountPolicyId ? 0 : 1;
-      const bDiscountRank = b.discountPolicyId ? 0 : 1;
-      return aDiscountRank - bDiscountRank;
-    });
+    const itemsByLockOrder = items
+      .map((item, originalIndex) => ({ ...item, originalIndex }))
+      .sort((a, b) => {
+        if (a.productId !== b.productId) {
+          return a.productId < b.productId ? -1 : 1;
+        }
+        // Prioritaskan item berdiskon agar lebih dulu mengambil batch promonya sebelum item harga normal
+        const aDiscountRank = a.discountPolicyId ? 0 : 1;
+        const bDiscountRank = b.discountPolicyId ? 0 : 1;
+        return aDiscountRank - bDiscountRank;
+      });
 
     const runTransaction = (invoiceNumber: string) =>
       db.transaction(async (tx) => {
@@ -700,13 +707,16 @@ export async function POST(req: NextRequest) {
             invoiceNumber: transactions.invoiceNumber,
           });
 
-        // Step 2: Insert semua transaction items (bulk insert)
-        await tx.insert(transactionItems).values(
-          itemsToInsert.map((item) => ({
-            ...item,
-            transactionId: newTransaction.id,
-          })),
-        );
+        // Step 2: Insert semua transaction items (bulk insert) & tangkap ID tiap item untuk audit batch
+        const insertedTxItems = await tx
+          .insert(transactionItems)
+          .values(
+            itemsToInsert.map((item) => ({
+              ...item,
+              transactionId: newTransaction.id,
+            })),
+          )
+          .returning({ id: transactionItems.id });
 
         // Step 2b: Insert pecahan pembayaran ke transactionPayments (Split Payment)
         await tx.insert(transactionPayments).values(
@@ -769,10 +779,25 @@ export async function POST(req: NextRequest) {
         }
 
         // Step 3: Lock produk & decrement stok atomik lebih dulu (urutan productId deterministik),
-        // validasi FEFO + kedaluwarsa (WIB, tanpa bypass PANJANG), lalu kurangi batch dengan FOR UPDATE
+        // validasi FEFO + kedaluwarsa (WIB, tanpa bypass PANJANG), prioritaskan stok supplier luar,
+        // lalu kurangi batch dengan FOR UPDATE & catat alokasi ke transaction_item_batches
         const todayWib = getTodayWib();
+        const txItemBatchRows: Array<{
+          transactionItemId: string;
+          transactionId: string;
+          productId: string;
+          batchId: string | null;
+          supplierId: string | null;
+          qtyDeducted: number;
+          unitCostPrice: string;
+          unitSellPrice: string;
+        }> = [];
+        const supplierAlerts: SupplierTransitionAlert[] = [];
+        let actualTotalHpp = 0;
 
         for (const item of itemsByLockOrder) {
+          const effectiveItem = effectiveItems[item.originalIndex]!;
+          const insertedItemRow = insertedTxItems[item.originalIndex]!;
           const itemPolicy = item.discountPolicyId
             ? activePolicies.find((pol) => pol.id === item.discountPolicyId)
             : undefined;
@@ -795,6 +820,8 @@ export async function POST(req: NextRequest) {
             .returning({
               id: products.id,
               name: products.name,
+              unit: products.unit,
+              costPrice: products.costPrice,
               stockQty: products.stockQty,
             });
 
@@ -815,13 +842,16 @@ export async function POST(req: NextRequest) {
             throw new Error(`INSUFFICIENT_STOCK:${fresh.name}:${fresh.stockQty}`);
           }
 
-          // 3b. Ambil seluruh batch aktif produk ini dengan row lock FOR UPDATE (FEFO deterministik)
+          // 3b. Ambil seluruh batch aktif produk ini dengan row lock FOR UPDATE
           const allActiveBatches = await tx
             .select({
               id: stockBatches.id,
               currentQty: stockBatches.currentQty,
               expiryDate: stockBatches.expiryDate,
               expiryClass: stockBatches.expiryClass,
+              supplierId: stockBatches.supplierId,
+              costPrice: stockBatches.costPrice,
+              createdAt: stockBatches.createdAt,
             })
             .from(stockBatches)
             .where(
@@ -848,63 +878,87 @@ export async function POST(req: NextRequest) {
             throw new Error(`EXPIRED_PRODUCT:${updatedProd.name}:${sellableQty}`);
           }
 
-          // 3c. Konsumsi stok hanya dari batch yang VALID (FEFO)
-          if (validBatches.length > 0) {
-            const validBatchIds = validBatches.map((b) => b.id);
-            const discountedBatchIds = new Set<string>();
-            const hasPossibleDiscount =
-              Boolean(itemPolicy) || productIdsWithActiveDiscounts.has(item.productId);
-            const activeBatchPolicies = hasPossibleDiscount
-              ? await tx
-                  .select({
-                    id: discountPolicies.id,
-                    batchId: discountPolicies.batchId,
-                    allowedQty: discountPolicies.allowedQty,
-                    soldQty: discountPolicies.soldQty,
-                  })
-                  .from(discountPolicies)
-                  .where(
-                    and(
-                      inArray(discountPolicies.batchId, validBatchIds),
-                      eq(discountPolicies.isActive, true),
-                      gte(discountPolicies.validUntil, todayWib),
-                    ),
-                  )
-              : [];
+          const fallbackUnitCost = Math.max(0, parseFloat(String(updatedProd.costPrice)));
+          const unitSellPrice = parseFloat(effectiveItem.sellingPriceSnapshot);
 
-            for (const row of activeBatchPolicies) {
-              if (row.soldQty < row.allowedQty) {
-                discountedBatchIds.add(row.batchId);
-              }
+          // 3c. Konsumsi stok dari batch VALID: Prioritas Supplier Luar -> FEFO -> Stok Wiramart
+          const validBatchIds = validBatches.map((b) => b.id);
+          const discountedBatchIds = new Set<string>();
+          const hasPossibleDiscount =
+            validBatchIds.length > 0 &&
+            (Boolean(itemPolicy) || productIdsWithActiveDiscounts.has(item.productId));
+          const activeBatchPolicies = hasPossibleDiscount
+            ? await tx
+                .select({
+                  id: discountPolicies.id,
+                  batchId: discountPolicies.batchId,
+                  allowedQty: discountPolicies.allowedQty,
+                  soldQty: discountPolicies.soldQty,
+                })
+                .from(discountPolicies)
+                .where(
+                  and(
+                    inArray(discountPolicies.batchId, validBatchIds),
+                    eq(discountPolicies.isActive, true),
+                    gte(discountPolicies.validUntil, todayWib),
+                  ),
+                )
+            : [];
+
+          for (const row of activeBatchPolicies) {
+            if (row.soldQty < row.allowedQty) {
+              discountedBatchIds.add(row.batchId);
             }
+          }
 
-            const sortedBatches = [...validBatches].sort((a, b) => {
-              if (itemPolicy?.batchId) {
-                // Pembelian dengan diskon resmi memprioritaskan batch target promo tersebut
-                const aMatch = a.id === itemPolicy.batchId ? 0 : 1;
-                const bMatch = b.id === itemPolicy.batchId ? 0 : 1;
-                return aMatch - bMatch;
-              }
-              // Pembelian reguler memprioritaskan batch non-diskon lebih dulu
-              const aDisc = discountedBatchIds.has(a.id) ? 1 : 0;
-              const bDisc = discountedBatchIds.has(b.id) ? 1 : 0;
-              return aDisc - bDisc;
-            });
+          const sortedBatches = sortBatchesWithSupplierPriority(validBatches, {
+            targetDiscountBatchId: itemPolicy?.batchId ?? null,
+            discountedBatchIds,
+          });
 
-            let needed = item.qty;
-            for (const b of sortedBatches) {
-              if (needed <= 0) break;
-              const deduct = Math.min(b.currentQty, needed);
+          // Ambil nama supplier hanya bila ada batch supplier luar aktif (zero overhead untuk stok normal)
+          const externalSupplierIds = Array.from(
+            new Set(
+              sortedBatches
+                .map((b) => b.supplierId)
+                .filter((sid): sid is string => Boolean(sid)),
+            ),
+          );
+          const supplierNameMap = new Map<string, string>();
+          if (externalSupplierIds.length > 0) {
+            const supRows = await tx
+              .select({ id: suppliers.id, name: suppliers.name })
+              .from(suppliers)
+              .where(inArray(suppliers.id, externalSupplierIds));
+            for (const s of supRows) {
+              supplierNameMap.set(s.id, s.name);
+            }
+          }
+
+          const plan = planBatchDeductions({
+            productId: item.productId,
+            productName: updatedProd.name,
+            unit: updatedProd.unit,
+            qty: item.qty,
+            sortedBatches,
+            unbatchedOwnQty: unbatchedQty,
+            fallbackUnitCost,
+            unitSellPrice,
+            supplierNameMap,
+          });
+
+          for (const ded of plan.deductions) {
+            if (ded.batchId) {
               const [updatedBatch] = await tx
                 .update(stockBatches)
                 .set({
-                  currentQty: sql`${stockBatches.currentQty} - ${deduct}`,
+                  currentQty: sql`${stockBatches.currentQty} - ${ded.qtyDeducted}`,
                   updatedAt: new Date(),
                 })
                 .where(
                   and(
-                    eq(stockBatches.id, b.id),
-                    gte(stockBatches.currentQty, deduct),
+                    eq(stockBatches.id, ded.batchId),
+                    gte(stockBatches.currentQty, ded.qtyDeducted),
                   ),
                 )
                 .returning({
@@ -917,7 +971,7 @@ export async function POST(req: NextRequest) {
               }
 
               // Sinkronkan sisa kuota barcode & policy diskon jika batch terpakai
-              const linkedPolicies = activeBatchPolicies.filter((p) => p.batchId === b.id);
+              const linkedPolicies = activeBatchPolicies.filter((p) => p.batchId === ded.batchId);
               if (linkedPolicies.length > 0) {
                 const policyIdsForBatch = linkedPolicies.map((p) => p.id);
                 await tx
@@ -961,13 +1015,60 @@ export async function POST(req: NextRequest) {
                     );
                 }
               }
-
-              needed -= deduct;
             }
+
+            txItemBatchRows.push({
+              transactionItemId: insertedItemRow.id,
+              transactionId: newTransaction.id,
+              productId: item.productId,
+              batchId: ded.batchId,
+              supplierId: ded.supplierId,
+              qtyDeducted: ded.qtyDeducted,
+              unitCostPrice: ded.unitCostPrice.toFixed(2),
+              unitSellPrice: ded.unitSellPrice.toFixed(2),
+            });
+          }
+
+          actualTotalHpp += plan.actualSubtotalCost;
+          if (plan.supplierAlerts.length > 0) {
+            supplierAlerts.push(...plan.supplierAlerts);
+          }
+
+          // Sinkronkan HPP item jika batch aktual (mis. supplier luar) memiliki HPP berbeda dari master produk
+          if (Math.abs(plan.actualSubtotalCost - effectiveItem.subtotalCost) > 0.01) {
+            await tx
+              .update(transactionItems)
+              .set({
+                costPriceSnapshot: plan.actualWeightedUnitCost.toFixed(2),
+                subtotalCost: plan.actualSubtotalCost.toFixed(2),
+              })
+              .where(eq(transactionItems.id, insertedItemRow.id));
           }
         }
 
-        return newTransaction;
+        // Step 3d: Simpan jejak deduksi per batch (untuk rekap setoran supplier & VOID presisi)
+        if (txItemBatchRows.length > 0) {
+          await tx.insert(transactionItemBatches).values(txItemBatchRows);
+        }
+
+        // Step 3e: Sinkronkan header HPP & laba kotor jika HPP batch aktual berbeda dari master produk
+        const roundedActualHpp = Math.round(actualTotalHpp * 100) / 100;
+        if (Math.abs(roundedActualHpp - totalHpp) > 0.01) {
+          const actualGrossProfit = Math.round((grossAmount - roundedActualHpp) * 100) / 100;
+          await tx
+            .update(transactions)
+            .set({
+              totalHpp: roundedActualHpp.toFixed(2),
+              grossProfit: actualGrossProfit.toFixed(2),
+              updatedAt: new Date(),
+            })
+            .where(eq(transactions.id, newTransaction.id));
+        }
+
+        return {
+          ...newTransaction,
+          supplierAlerts,
+        };
       });
 
     // ─────────────────────────────────────────────────────────────
@@ -1105,6 +1206,7 @@ export async function POST(req: NextRequest) {
         changeAmount,
         paymentMethod: primaryPaymentMethod,
         payments: normalizedPayments,
+        supplierAlerts: result.supplierAlerts,
       },
       201,
     );

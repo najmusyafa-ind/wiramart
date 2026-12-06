@@ -14,6 +14,7 @@ import {
   stockReceiveDrafts,
   stockReceiveItems,
   productConditionReports,
+  suppliers,
   admins,
   employees,
   shifts,
@@ -41,6 +42,11 @@ import {
 import { AppError, getTodayWib, getOffsetDateWib } from '@/lib/utils/helpers';
 import { requiresExpiryDate } from '@/lib/utils/expiryPolicy';
 import { getLowStockThreshold } from '@/lib/services/operationalSettingsService';
+import { resolveNormalizedSupplierId } from '@/lib/services/supplierResolver';
+import {
+  getActiveSupplierPriorityByProducts,
+  type ProductSupplierPriorityInfo,
+} from '@/lib/services/supplierPriorityService';
 
 export const DUPLICATE_RESTOCK_WINDOW_MS = 30_000;
 
@@ -95,6 +101,7 @@ export interface WarehouseProductDto {
   nearestExpiryDate: string | null;
   expiryUrgency: 'EXPIRED' | 'CRITICAL' | 'WARNING' | 'SAFE' | 'NONE';
   activeBatchesCount: number;
+  supplierPriority?: ProductSupplierPriorityInfo | null;
 }
 
 export interface RestockInputDto {
@@ -102,6 +109,8 @@ export interface RestockInputDto {
   qtyAdd: number;
   bonusQty?: number;
   unitCostPrice?: number;
+  supplierId?: string | null;
+  supplierName?: string | null;
   expiryDate?: string | null; // Format YYYY-MM-DD
   batchCode?: string | null;
   notes?: string | null;
@@ -117,6 +126,8 @@ export interface RestockResultDto {
   qtyDiff: number;
   bonusQty: number;
   effectiveCostPrice: number;
+  supplierId?: string | null;
+  supplierName?: string | null;
   batchId?: string;
   adjustmentId: string;
   restockedAt: string;
@@ -361,6 +372,15 @@ export async function getActiveWarehouseCategories(): Promise<Array<{ id: string
     .orderBy(asc(categories.name));
 }
 
+export async function getActiveWarehouseSuppliers(): Promise<Array<{ id: string; name: string }>> {
+  return db
+    .select({ id: suppliers.id, name: suppliers.name })
+    .from(suppliers)
+    .where(and(eq(suppliers.isActive, true), isNull(suppliers.deletedAt)))
+    .orderBy(asc(suppliers.name))
+    .limit(200);
+}
+
 // =============================================================
 // 2. Daftar Produk Gudang & Radar FEFO
 // =============================================================
@@ -443,28 +463,34 @@ export async function getWarehouseProducts(options: {
     .limit(limit)
     .offset(offset);
 
-  // Ambil data batch aktif untuk produk-produk ini (FEFO radar)
+  // Ambil data batch aktif untuk produk-produk ini (FEFO radar & prioritas stok supplier luar)
   const productIds = rows.map((r) => r.id);
+  const stockQtyMap = new Map<string, number>(rows.map((r) => [r.id, r.stockQty]));
   const batchesByProduct: Record<
     string,
     { expiryDate: string | null; currentQty: number }[]
   > = {};
+  let supplierPriorityMap = new Map<string, ProductSupplierPriorityInfo>();
 
   if (productIds.length > 0) {
-    const activeBatches = await db
-      .select({
-        productId: stockBatches.productId,
-        expiryDate: stockBatches.expiryDate,
-        currentQty: stockBatches.currentQty,
-      })
-      .from(stockBatches)
-      .where(
-        and(
-          gt(stockBatches.currentQty, 0),
-          inArray(stockBatches.productId, productIds),
-        ),
-      )
-      .orderBy(asc(stockBatches.expiryDate));
+    const [activeBatches, supMap] = await Promise.all([
+      db
+        .select({
+          productId: stockBatches.productId,
+          expiryDate: stockBatches.expiryDate,
+          currentQty: stockBatches.currentQty,
+        })
+        .from(stockBatches)
+        .where(
+          and(
+            gt(stockBatches.currentQty, 0),
+            inArray(stockBatches.productId, productIds),
+          ),
+        )
+        .orderBy(asc(stockBatches.expiryDate)),
+      getActiveSupplierPriorityByProducts(productIds, stockQtyMap, todayStr),
+    ]);
+    supplierPriorityMap = supMap;
 
     for (const b of activeBatches) {
       if (!batchesByProduct[b.productId]) {
@@ -514,6 +540,7 @@ export async function getWarehouseProducts(options: {
       nearestExpiryDate: nearestExp,
       expiryUrgency,
       activeBatchesCount: batches.length,
+      supplierPriority: supplierPriorityMap.get(r.id) ?? null,
     };
   });
 
@@ -636,6 +663,8 @@ export async function restockProductByWarehouse(
   let qtyBefore = 0;
   let qtyAfter = 0;
   let effectiveCostPrice = 0;
+  let resolvedSupplierId: string | null = null;
+  let resolvedSupplierName: string | null = null;
   let createdBatchId: string | undefined;
   let createdAdjId = '';
 
@@ -741,11 +770,31 @@ export async function restockProductByWarehouse(
         ? ` (${qtyAdd} beli + ${safeBonusQty} bonus gratis supplier; HPP efektif Rp ${effectiveCostPrice.toLocaleString('id-ID')})`
         : '';
 
-    // B. Buat Stock Batch baru (FEFO/FIFO tracking)
+    // B. Resolusi Supplier Opsional (NULL = stok milik Wiramart sendiri; terisi = stok titipan / supplier luar)
+    resolvedSupplierId = await resolveNormalizedSupplierId(tx, {
+      supplierId: input.supplierId ?? null,
+      supplierName: input.supplierName ?? null,
+      createdByAdminId: auditAdminId,
+      autoNote: 'Terdaftar otomatis saat restock cepat gudang',
+    });
+
+    if (resolvedSupplierId) {
+      const [supRow] = await tx
+        .select({ name: suppliers.name })
+        .from(suppliers)
+        .where(eq(suppliers.id, resolvedSupplierId))
+        .limit(1);
+      resolvedSupplierName = supRow?.name ?? input.supplierName?.trim() ?? null;
+    }
+
+    const supplierLabel = resolvedSupplierName ? ` [Supplier Luar: ${resolvedSupplierName}]` : '';
+
+    // C. Buat Stock Batch baru (FEFO/FIFO + Prioritas Supplier tracking)
     const [batchRecord] = await tx
       .insert(stockBatches)
       .values({
         productId,
+        supplierId: resolvedSupplierId,
         batchCode: autoBatchCode,
         costPrice: effectiveCostPrice.toString(),
         initialQty: totalAdded,
@@ -754,8 +803,8 @@ export async function restockProductByWarehouse(
         expiryClass: computedExpiryClass,
         receivedAt: nowWib,
         notes: notes
-          ? `Diterima oleh ${actorName} (${actorNim})${bonusLabel}: ${notes}`
-          : `Restock gudang oleh ${actorName} (${actorNim})${bonusLabel}`,
+          ? `Diterima oleh ${actorName} (${actorNim})${supplierLabel}${bonusLabel}: ${notes}`
+          : `Restock gudang oleh ${actorName} (${actorNim})${supplierLabel}${bonusLabel}`,
         createdAt: nowWib,
         updatedAt: nowWib,
       })
@@ -817,8 +866,9 @@ export async function restockProductByWarehouse(
       safeBonusQty > 0
         ? ` [${qtyAdd} beli + ${safeBonusQty} bonus gratis; HPP efektif Rp ${effectiveCostPrice.toLocaleString('id-ID')}]`
         : '';
+    const supplierReasonInfo = resolvedSupplierName ? ` • Supplier: ${resolvedSupplierName}` : '';
     const noteInfo = notes ? ` Catatan: ${notes}` : '';
-    const reasonText = `[RESTOCK GUDANG${shiftInfoText} • Petugas: ${actorName} (${actorNim}) • ${timeStr} WIB] Masuk +${totalAdded} ${lockedProduct.unit}${bonusInfo} (Batch: ${autoBatchCode}${expInfo}).${noteInfo}`.trim();
+    const reasonText = `[RESTOCK GUDANG${shiftInfoText}${supplierReasonInfo} • Petugas: ${actorName} (${actorNim}) • ${timeStr} WIB] Masuk +${totalAdded} ${lockedProduct.unit}${bonusInfo} (Batch: ${autoBatchCode}${expInfo}).${noteInfo}`.trim();
 
     const [adjRecord] = await tx
       .insert(stockAdjustments)
@@ -845,6 +895,8 @@ export async function restockProductByWarehouse(
     qtyDiff: totalAdded,
     bonusQty: safeBonusQty,
     effectiveCostPrice,
+    supplierId: resolvedSupplierId,
+    supplierName: resolvedSupplierName,
     batchId: createdBatchId,
     adjustmentId: createdAdjId,
     restockedAt: nowWib.toISOString(),

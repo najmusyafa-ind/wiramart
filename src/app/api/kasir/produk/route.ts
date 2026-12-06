@@ -17,6 +17,7 @@ import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { getTodayWib } from '@/lib/utils/helpers';
 import { getLowStockThreshold } from '@/lib/services/operationalSettingsService';
 import { sweepExpiredPerishableProducts } from '@/lib/services/perishableSweepService';
+import { getActiveSupplierPriorityByProducts } from '@/lib/services/supplierPriorityService';
 
 const uuidSchema = z.string().uuid();
 
@@ -135,5 +136,15 @@ export async function GET(req: NextRequest) {
     getLowStockThreshold(),
   ]);
 
-  return apiOk({ products: rows, categories: cats, lowStockThreshold });
+  const supplierPriorityMap = await getActiveSupplierPriorityByProducts(
+    rows.map((r) => r.id),
+    new Map(rows.map((r) => [r.id, r.stockQty])),
+  );
+
+  const enrichedProducts = rows.map((r) => ({
+    ...r,
+    supplierPriority: supplierPriorityMap.get(r.id) ?? null,
+  }));
+
+  return apiOk({ products: enrichedProducts, categories: cats, lowStockThreshold });
 }

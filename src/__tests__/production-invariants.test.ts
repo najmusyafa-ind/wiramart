@@ -37,6 +37,18 @@ import {
   requiresExpiryDate,
 } from '@/lib/utils/expiryPolicy';
 import { ProposeNewProductSchema } from '@/lib/services/stockReceiveService';
+import {
+  buildWiramartJsonLd,
+  getPublicSiteUrl,
+  isIndexingEnabled,
+  isPublicIndexablePath,
+} from '@/lib/utils/seo';
+import {
+  getActiveSupplierPriorityByProducts,
+  getSupplierSalesRecap,
+  planBatchDeductions,
+  sortBatchesWithSupplierPriority,
+} from '@/lib/services/supplierPriorityService';
 
 const dbUrl = process.env.DATABASE_URL || '';
 if (!dbUrl) {
@@ -374,8 +386,8 @@ describe('2. Invarian & Normalisasi Database Production (Read-Only)', () => {
   });
 });
 
-describe('3. Public Schema v4.4, RLS Security, Index & Delivery Buckets (Read-Only)', () => {
-  it('seluruh 35 tabel berada di schema public dan 0 tabel tersisa di schema domain lama', async () => {
+describe('3. Public Schema v4.5, RLS Security, Index & Delivery Buckets (Read-Only)', () => {
+  it('seluruh 36 tabel berada di schema public dan 0 tabel tersisa di schema domain lama', async () => {
     const counts = await db.execute<{ schemaname: string; table_count: number }>(sql`
       SELECT schemaname, count(*)::int AS table_count
       FROM pg_tables
@@ -384,13 +396,13 @@ describe('3. Public Schema v4.4, RLS Security, Index & Delivery Buckets (Read-On
       ORDER BY schemaname
     `);
     const map = new Map(counts.map((r) => [r.schemaname, r.table_count]));
-    assert.equal(map.get('public') ?? 0, 35, 'Seluruh 35 tabel aplikasi wajib berada di schema public');
+    assert.equal(map.get('public') ?? 0, 36, 'Seluruh 36 tabel aplikasi wajib berada di schema public');
     for (const oldSchema of ['core', 'hr', 'gudang', 'pos', 'finance', 'delivery']) {
       assert.equal(map.get(oldSchema) ?? 0, 0, `Schema lama ${oldSchema} harus kosong`);
     }
   });
 
-  it('ke-35 tabel mengaktifkan RLS serta memiliki policy deny anon & authenticated', async () => {
+  it('ke-36 tabel mengaktifkan RLS serta memiliki policy deny anon & authenticated', async () => {
     const weakTables = await db.execute<{ schemaname: string; tablename: string }>(sql`
       SELECT t.schemaname, t.tablename
       FROM pg_tables t
@@ -582,5 +594,168 @@ describe('3. Public Schema v4.4, RLS Security, Index & Delivery Buckets (Read-On
     const parsedValidDate = ProposeNewProductSchema.parse({ ...basePayload, expiryDate: '2027-04-29' });
     assert.equal(parsedValidDate.expiryDate, '2027-04-29');
     assert.equal(ProposeNewProductSchema.safeParse({ ...basePayload, expiryDate: '29/04/2027' }).success, false);
+  });
+
+  it('Invariant #19: Kebijakan SEO Publik (Paket 1) — hanya / dan /order yang terindeks pada produksi', () => {
+    assert.equal(isPublicIndexablePath('/'), true);
+    assert.equal(isPublicIndexablePath('/order'), true);
+    assert.equal(isPublicIndexablePath('/order/'), true);
+
+    for (const privatePath of [
+      '/admin',
+      '/admin/dashboard',
+      '/manager/laporan',
+      '/kasir/pos',
+      '/gudang',
+      '/api/kasir/produk',
+      '/login',
+      '/daftar',
+      '/setup',
+      '/maintenance',
+      '/order/login',
+      '/order/checkout',
+      '/order/profile',
+      '/order/status/ORD-20261206-0001',
+    ]) {
+      assert.equal(
+        isPublicIndexablePath(privatePath),
+        false,
+        `Path internal/privat "${privatePath}" wajib noindex`,
+      );
+    }
+
+    assert.equal(
+      isIndexingEnabled({ VERCEL_ENV: 'production', NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://wiramart.vercel.app' }),
+      true,
+    );
+    assert.equal(
+      isIndexingEnabled({ VERCEL_ENV: 'preview', NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://wiramart-staging.vercel.app' }),
+      false,
+    );
+    assert.equal(
+      isIndexingEnabled({ VERCEL_ENV: 'development', NODE_ENV: 'development', NEXT_PUBLIC_APP_URL: 'http://localhost:3000' }),
+      false,
+    );
+    assert.equal(
+      getPublicSiteUrl({ NEXT_PUBLIC_APP_URL: 'http://localhost:3000' }),
+      'https://wiramart.vercel.app',
+    );
+
+    const jsonLd = buildWiramartJsonLd('https://wiramart.vercel.app');
+    const serialized = JSON.stringify(jsonLd);
+    assert.equal(serialized.includes('Universitas Perwira Purbalingga'), true);
+    assert.equal(serialized.includes('Universitas Perwira M. Purbalingga'), false);
+    assert.equal(serialized.includes('ConvenienceStore'), true);
+  });
+
+  it('Invariant #20: Prioritas Stok Supplier Luar (Paket 2) — supplier duluan, FEFO, HPP aktual & alert transisi', () => {
+    const batches = [
+      {
+        id: 'batch-own-early',
+        currentQty: 10,
+        expiryDate: '2027-01-10',
+        createdAt: '2026-11-01T01:00:00Z',
+        supplierId: null,
+        costPrice: '4000',
+      },
+      {
+        id: 'batch-sup-late',
+        currentQty: 3,
+        expiryDate: '2027-05-20',
+        createdAt: '2026-12-02T01:00:00Z',
+        supplierId: 'sup-a',
+        costPrice: '4500',
+      },
+      {
+        id: 'batch-sup-early',
+        currentQty: 2,
+        expiryDate: '2027-03-15',
+        createdAt: '2026-12-01T01:00:00Z',
+        supplierId: 'sup-a',
+        costPrice: '4500',
+      },
+    ];
+
+    const sorted = sortBatchesWithSupplierPriority(batches);
+    assert.deepEqual(
+      sorted.map((b) => b.id),
+      ['batch-sup-early', 'batch-sup-late', 'batch-own-early'],
+    );
+
+    const supplierNames = new Map<string, string>([['sup-a', 'Bu Siti']]);
+
+    // 1. Jual sebagian (2 dari 5 unit supplier) -> 0 alert (tidak mengganggu kasir), HPP pakai batch supplier
+    const partial = planBatchDeductions({
+      productId: 'prod-1',
+      productName: 'Air Mineral 600ml',
+      unit: 'botol',
+      qty: 2,
+      sortedBatches: sorted,
+      unbatchedOwnQty: 0,
+      fallbackUnitCost: 4000,
+      unitSellPrice: 5000,
+      supplierNameMap: supplierNames,
+    });
+    assert.equal(partial.deductions.length, 1);
+    assert.equal(partial.deductions[0]?.batchId, 'batch-sup-early');
+    assert.equal(partial.actualSubtotalCost, 9000);
+    assert.equal(partial.supplierAlerts.length, 0);
+
+    // 2. Jual pas menghabiskan seluruh stok supplier (5 unit) -> 1 alert DEPLETED untuk keluarkan stok Wiramart
+    const exactDeplete = planBatchDeductions({
+      productId: 'prod-1',
+      productName: 'Air Mineral 600ml',
+      unit: 'botol',
+      qty: 5,
+      sortedBatches: sorted,
+      unbatchedOwnQty: 0,
+      fallbackUnitCost: 4000,
+      unitSellPrice: 5000,
+      supplierNameMap: supplierNames,
+    });
+    assert.equal(exactDeplete.deductions.length, 2);
+    assert.equal(exactDeplete.actualSubtotalCost, 22500);
+    assert.equal(exactDeplete.supplierAlerts.length, 1);
+    assert.equal(exactDeplete.supplierAlerts[0]?.kind, 'DEPLETED');
+    assert.equal(exactDeplete.supplierAlerts[0]?.remainingOwnQty, 10);
+
+    // 3. Jual lintas batch (5 supplier @4500 + 3 Wiramart @4000 = 8 unit) -> HPP aktual 34500 & alert SPLIT_AND_DEPLETED
+    const splitSale = planBatchDeductions({
+      productId: 'prod-1',
+      productName: 'Air Mineral 600ml',
+      unit: 'botol',
+      qty: 8,
+      sortedBatches: sorted,
+      unbatchedOwnQty: 0,
+      fallbackUnitCost: 4000,
+      unitSellPrice: 5000,
+      supplierNameMap: supplierNames,
+    });
+    assert.equal(splitSale.deductions.length, 3);
+    assert.equal(splitSale.actualSubtotalCost, 34500);
+    assert.equal(splitSale.actualWeightedUnitCost, 4312.5);
+    assert.equal(splitSale.supplierAlerts.length, 1);
+    assert.equal(splitSale.supplierAlerts[0]?.kind, 'SPLIT_AND_DEPLETED');
+    assert.equal(splitSale.supplierAlerts[0]?.supplierQtyUsed, 5);
+    assert.equal(splitSale.supplierAlerts[0]?.ownQtyUsed, 3);
+    assert.equal(splitSale.supplierAlerts[0]?.remainingOwnQty, 7);
+  });
+
+  it('Invariant #21: Read-only live query getSupplierSalesRecap & getActiveSupplierPriorityByProducts berjalan bersih di DB Production', async () => {
+    const recap = await getSupplierSalesRecap({});
+    assert.equal(typeof recap.startDate, 'string');
+    assert.equal(typeof recap.endDate, 'string');
+    assert.equal(Array.isArray(recap.rows), true);
+    assert.equal(Array.isArray(recap.bySupplier), true);
+    assert.equal(recap.summary.totalSetorRp >= 0, true);
+
+    const sample = await db.execute<{ id: string; stock_qty: number }>(sql`
+      SELECT id, stock_qty FROM public.products WHERE is_active = true AND deleted_at IS NULL LIMIT 30
+    `);
+    const pMap = await getActiveSupplierPriorityByProducts(
+      sample.map((r) => r.id),
+      new Map(sample.map((r) => [r.id, r.stock_qty])),
+    );
+    assert.equal(pMap instanceof Map, true);
   });
 });

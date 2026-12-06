@@ -16,6 +16,7 @@ import { db } from '@/lib/db/client';
 import { products, categories, discountBarcodes, discountPolicies } from '@/lib/db/schema';
 import { verifyJwt } from '@/lib/utils/auth';
 import { apiOk, apiError } from '@/lib/utils/helpers';
+import { getActiveSupplierPriorityByProducts } from '@/lib/services/supplierPriorityService';
 
 import { z } from 'zod';
 
@@ -178,5 +179,18 @@ export async function GET(req: NextRequest): Promise<Response> {
     return apiOk({ found: false, barcode: code });
   }
 
-  return apiOk({ found: true, isDiscounted: false, product });
+  const supplierPriorityMap = await getActiveSupplierPriorityByProducts(
+    [product.id],
+    new Map([[product.id, product.stockQty]]),
+    todayWIB,
+  );
+
+  return apiOk({
+    found: true,
+    isDiscounted: false,
+    product: {
+      ...product,
+      supplierPriority: supplierPriorityMap.get(product.id) ?? null,
+    },
+  });
 }

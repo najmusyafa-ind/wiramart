@@ -23,12 +23,14 @@ import {
   employees,
   transactions,
   transactionItems,
+  transactionItemBatches,
   transactionPayments,
   type OnlineOrder,
   type OnlineOrderItem,
 } from '@/lib/db/schema';
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { AppError, getTodayWib } from '@/lib/utils/helpers';
+import { sortBatchesWithSupplierPriority } from '@/lib/services/supplierPriorityService';
 import { generateHandoverPin } from './order.types';
 import { resolvePaymentProofUrl } from './payment-proof';
 
@@ -78,20 +80,31 @@ async function lockOrder(tx: Tx, orderId: string, ownerBuyerId?: string): Promis
  * Kurangi batch aktif berurutan FEFO dengan FOR UPDATE, tolak stok kedaluwarsa,
  * prioritaskan batch non-diskon untuk pesanan reguler, dan sinkronkan kuota promo.
  */
+type OnlineBatchDeduction = {
+  batchId: string | null;
+  supplierId: string | null;
+  qtyDeducted: number;
+  unitCostPrice: number;
+};
+
 async function deductBatchesFefo(
   tx: Tx,
   productId: string,
   productName: string,
+  fallbackUnitCost: number,
   stockQtyBefore: number,
   qty: number,
   now: Date,
-): Promise<void> {
+): Promise<OnlineBatchDeduction[]> {
   const todayWib = getTodayWib(now);
   const allActiveBatches = await tx
     .select({
       id: stockBatches.id,
       currentQty: stockBatches.currentQty,
       expiryDate: stockBatches.expiryDate,
+      supplierId: stockBatches.supplierId,
+      costPrice: stockBatches.costPrice,
+      createdAt: stockBatches.createdAt,
     })
     .from(stockBatches)
     .where(and(eq(stockBatches.productId, productId), gt(stockBatches.currentQty, 0)))
@@ -114,7 +127,17 @@ async function deductBatchesFefo(
     );
   }
 
-  if (validBatches.length === 0) return;
+  const safeFallbackCost = Math.max(0, fallbackUnitCost);
+  if (validBatches.length === 0) {
+    return [
+      {
+        batchId: null,
+        supplierId: null,
+        qtyDeducted: qty,
+        unitCostPrice: safeFallbackCost,
+      },
+    ];
+  }
 
   const validBatchIds = validBatches.map((b) => b.id);
   const activeBatchPolicies = await tx
@@ -140,13 +163,12 @@ async function deductBatchesFefo(
     }
   }
 
-  // Pesanan online memakai harga reguler → prioritaskan batch non-diskon lebih dulu
-  const sortedBatches = [...validBatches].sort((a, b) => {
-    const aDisc = discountedBatchIds.has(a.id) ? 1 : 0;
-    const bDisc = discountedBatchIds.has(b.id) ? 1 : 0;
-    return aDisc - bDisc;
+  // Pesanan online memakai harga reguler → prioritaskan non-diskon, lalu supplier luar, lalu FEFO
+  const sortedBatches = sortBatchesWithSupplierPriority(validBatches, {
+    discountedBatchIds,
   });
 
+  const deductions: OnlineBatchDeduction[] = [];
   let remaining = qty;
   for (const b of sortedBatches) {
     if (remaining <= 0) break;
@@ -164,6 +186,14 @@ async function deductBatchesFefo(
         409,
       );
     }
+
+    const parsedCost = Number(b.costPrice);
+    deductions.push({
+      batchId: b.id,
+      supplierId: b.supplierId,
+      qtyDeducted: take,
+      unitCostPrice: Number.isFinite(parsedCost) && parsedCost > 0 ? parsedCost : safeFallbackCost,
+    });
 
     const linkedPolicies = activeBatchPolicies.filter((p) => p.batchId === b.id);
     if (linkedPolicies.length > 0) {
@@ -209,6 +239,17 @@ async function deductBatchesFefo(
 
     remaining -= take;
   }
+
+  if (remaining > 0) {
+    deductions.push({
+      batchId: null,
+      supplierId: null,
+      qtyDeducted: remaining,
+      unitCostPrice: safeFallbackCost,
+    });
+  }
+
+  return deductions;
 }
 
 /** Tandai EXPIRED bila lewat batas waktu. true = sudah kedaluwarsa (caller harus menolak). */
@@ -341,10 +382,20 @@ export async function confirmOrder(orderId: string, adminId: string): Promise<On
       throw new AppError('INSUFFICIENT_STOCK', `Stok tidak cukup: ${shortages.join(', ')}`, 422);
     }
 
+    const deductionsByProduct = new Map<string, OnlineBatchDeduction[]>();
     for (const id of ids) {
       const p = byId.get(id)!;
       const qty = need.get(id)!;
-      await deductBatchesFefo(tx, id, p.name, p.stockQty, qty, now);
+      const deds = await deductBatchesFefo(
+        tx,
+        id,
+        p.name,
+        Math.max(0, Number(p.costPrice ?? 0)),
+        p.stockQty,
+        qty,
+        now,
+      );
+      deductionsByProduct.set(id, deds);
       const [updatedProd] = await tx
         .update(products)
         .set({ stockQty: sql`${products.stockQty} - ${qty}`, updatedAt: now })
@@ -400,22 +451,88 @@ export async function confirmOrder(orderId: string, adminId: string): Promise<On
 
       if (txEmployeeId) {
         // 3NF invariant: gross_amount header == SUM(transaction_items.subtotal_sell)
+        // Alokasikan deduksi batch aktual ke tiap item (mendukung HPP per batch & rekap supplier)
+        const remainingProductQueues = new Map<string, Array<{ batchId: string | null; supplierId: string | null; remaining: number; unitCostPrice: number }>>();
+        for (const [prodId, deds] of deductionsByProduct.entries()) {
+          remainingProductQueues.set(
+            prodId,
+            deds.map((d) => ({
+              batchId: d.batchId,
+              supplierId: d.supplierId,
+              remaining: d.qtyDeducted,
+              unitCostPrice: d.unitCostPrice,
+            })),
+          );
+        }
+
         let merchandiseGross = 0;
         let merchandiseHpp = 0;
+        const perItemBatchAllocs: Array<Array<{
+          productId: string;
+          batchId: string | null;
+          supplierId: string | null;
+          qtyDeducted: number;
+          unitCostPrice: number;
+          unitSellPrice: number;
+        }>> = [];
+
         const ledgerItems = items.map((it) => {
           const prod = byId.get(it.productId);
-          const costPerUnit = Math.max(0, Number(prod?.costPrice ?? 0));
+          const fallbackCost = Math.max(0, Number(prod?.costPrice ?? 0));
           const subSell = it.subtotal;
-          const subCost = Math.round(costPerUnit * it.quantity);
+          const queue = remainingProductQueues.get(it.productId) ?? [];
+          let needItem = it.quantity;
+          let subCost = 0;
+          const itemAllocs: Array<{
+            productId: string;
+            batchId: string | null;
+            supplierId: string | null;
+            qtyDeducted: number;
+            unitCostPrice: number;
+            unitSellPrice: number;
+          }> = [];
+
+          for (const slot of queue) {
+            if (needItem <= 0) break;
+            if (slot.remaining <= 0) continue;
+            const take = Math.min(slot.remaining, needItem);
+            slot.remaining -= take;
+            needItem -= take;
+            subCost += take * slot.unitCostPrice;
+            itemAllocs.push({
+              productId: it.productId,
+              batchId: slot.batchId,
+              supplierId: slot.supplierId,
+              qtyDeducted: take,
+              unitCostPrice: slot.unitCostPrice,
+              unitSellPrice: it.sellingPrice,
+            });
+          }
+
+          if (needItem > 0) {
+            subCost += needItem * fallbackCost;
+            itemAllocs.push({
+              productId: it.productId,
+              batchId: null,
+              supplierId: null,
+              qtyDeducted: needItem,
+              unitCostPrice: fallbackCost,
+              unitSellPrice: it.sellingPrice,
+            });
+          }
+
+          perItemBatchAllocs.push(itemAllocs);
+          const roundedSubCost = Math.round(subCost * 100) / 100;
+          const weightedCostPerUnit = it.quantity > 0 ? Math.round((roundedSubCost / it.quantity) * 100) / 100 : fallbackCost;
           merchandiseGross += subSell;
-          merchandiseHpp += subCost;
+          merchandiseHpp += roundedSubCost;
           return {
             productId: it.productId,
             productNameSnapshot: it.productName,
-            costPriceSnapshot: costPerUnit.toFixed(2),
+            costPriceSnapshot: weightedCostPerUnit.toFixed(2),
             sellingPriceSnapshot: it.sellingPrice.toFixed(2),
             qty: it.quantity,
-            subtotalCost: subCost.toFixed(2),
+            subtotalCost: roundedSubCost.toFixed(2),
             subtotalSell: subSell.toFixed(2),
           };
         });
@@ -438,12 +555,33 @@ export async function confirmOrder(orderId: string, adminId: string): Promise<On
           .returning({ id: transactions.id });
 
         if (createdTx) {
-          await tx.insert(transactionItems).values(
-            ledgerItems.map((li) => ({
+          const insertedLedgerItems = await tx
+            .insert(transactionItems)
+            .values(
+              ledgerItems.map((li) => ({
+                transactionId: createdTx.id,
+                ...li,
+              })),
+            )
+            .returning({ id: transactionItems.id });
+
+          const batchAllocValues = insertedLedgerItems.flatMap((insItem, idx) =>
+            (perItemBatchAllocs[idx] ?? []).map((alloc) => ({
+              transactionItemId: insItem.id,
               transactionId: createdTx.id,
-              ...li,
+              productId: alloc.productId,
+              batchId: alloc.batchId,
+              supplierId: alloc.supplierId,
+              qtyDeducted: alloc.qtyDeducted,
+              unitCostPrice: alloc.unitCostPrice.toFixed(2),
+              unitSellPrice: alloc.unitSellPrice.toFixed(2),
             })),
           );
+
+          if (batchAllocValues.length > 0) {
+            await tx.insert(transactionItemBatches).values(batchAllocValues);
+          }
+
           await tx.insert(transactionPayments).values({
             transactionId: createdTx.id,
             paymentMethod: 'QRIS',
@@ -714,13 +852,63 @@ export async function cancelConfirmedOrder(
     }
     const sortedProdIds = [...restoreByProd.keys()].sort();
 
-    // 1. Kembalikan stok produk & stock_batches (Reverse FEFO, lock terurut ID)
+    // 1. Kembalikan stok produk & stock_batches (Presisi dari transaction_item_batches bila ada, fallback Reverse FEFO)
+    const [linkedTx] = await tx
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(eq(transactions.invoiceNumber, order.orderNumber))
+      .limit(1);
+
+    const exactRestoreByProd = new Map<string, Map<string, number>>();
+    const productsWithExactTrace = new Set<string>();
+    if (linkedTx) {
+      const recordedAllocs = await tx
+        .select({
+          productId: transactionItemBatches.productId,
+          batchId: transactionItemBatches.batchId,
+          qtyDeducted: transactionItemBatches.qtyDeducted,
+        })
+        .from(transactionItemBatches)
+        .where(eq(transactionItemBatches.transactionId, linkedTx.id));
+
+      for (const a of recordedAllocs) {
+        productsWithExactTrace.add(a.productId);
+        if (!a.batchId) continue;
+        let bMap = exactRestoreByProd.get(a.productId);
+        if (!bMap) {
+          bMap = new Map();
+          exactRestoreByProd.set(a.productId, bMap);
+        }
+        bMap.set(a.batchId, (bMap.get(a.batchId) ?? 0) + a.qtyDeducted);
+      }
+    }
+
     for (const prodId of sortedProdIds) {
       const qty = restoreByProd.get(prodId)!;
       await tx
         .update(products)
         .set({ stockQty: sql`${products.stockQty} + ${qty}`, updatedAt: now })
         .where(eq(products.id, prodId));
+
+      if (productsWithExactTrace.has(prodId)) {
+        const bMap = exactRestoreByProd.get(prodId);
+        if (bMap && bMap.size > 0) {
+          const sortedBatchIds = [...bMap.keys()].sort();
+          await tx
+            .select({ id: stockBatches.id })
+            .from(stockBatches)
+            .where(inArray(stockBatches.id, sortedBatchIds))
+            .for('update');
+          for (const bId of sortedBatchIds) {
+            const add = bMap.get(bId)!;
+            await tx
+              .update(stockBatches)
+              .set({ currentQty: sql`${stockBatches.currentQty} + ${add}`, updatedAt: now })
+              .where(eq(stockBatches.id, bId));
+          }
+        }
+        continue;
+      }
 
       const candidateBatches = await tx
         .select({ id: stockBatches.id, initialQty: stockBatches.initialQty, currentQty: stockBatches.currentQty })

@@ -31,6 +31,7 @@ import {
   shifts,
   transactions,
   transactionItems,
+  transactionItemBatches,
   products,
   stockBatches,
   auditLogs,
@@ -205,6 +206,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<Respon
     // ── Fetch transaction items untuk reverse stok ───────────
     const itemsRaw = await db
       .select({
+        id:        transactionItems.id,
         productId: transactionItems.productId,
         qty:       transactionItems.qty,
       })
@@ -289,7 +291,25 @@ export async function POST(req: NextRequest, { params }: Params): Promise<Respon
         throw new Error('ALREADY_VOIDED_RACE');
       }
 
-      // Step 2: Kembalikan stok ATOMIK — products.stockQty & sinkronkan stockBatches (Reverse FEFO)
+      // Step 2: Kembalikan stok ATOMIK — products.stockQty & sinkronkan stockBatches
+      // Prioritas #1: Pulihkan presisi ke batch_id yang tercatat di transaction_item_batches (v4.5+)
+      // Fallback: Reverse FEFO untuk transaksi historis sebelum migrasi v4.5
+      const recordedBatchAllocs = await tx
+        .select({
+          transactionItemId: transactionItemBatches.transactionItemId,
+          batchId:           transactionItemBatches.batchId,
+          qtyDeducted:       transactionItemBatches.qtyDeducted,
+        })
+        .from(transactionItemBatches)
+        .where(eq(transactionItemBatches.transactionId, transactionId));
+
+      const allocsByItemId = new Map<string, Array<{ batchId: string | null; qtyDeducted: number }>>();
+      for (const alloc of recordedBatchAllocs) {
+        const list = allocsByItemId.get(alloc.transactionItemId) ?? [];
+        list.push({ batchId: alloc.batchId, qtyDeducted: alloc.qtyDeducted });
+        allocsByItemId.set(alloc.transactionItemId, list);
+      }
+
       for (const item of itemsByLockOrder) {
         // 2a. Update total stok produk di tabel products
         await tx
@@ -300,7 +320,38 @@ export async function POST(req: NextRequest, { params }: Params): Promise<Respon
           })
           .where(eq(products.id, item.productId));
 
-        // 2b. Sinkronisasi pengembalian stok ke batch (Reverse FEFO)
+        const exactAllocs = allocsByItemId.get(item.id);
+        if (exactAllocs && exactAllocs.length > 0) {
+          // 2b-i. Pemulihan presisi ke batch asal (mengembalikan tepat ke batch supplier/Wiramart semula)
+          const byBatchId = new Map<string, number>();
+          for (const alloc of exactAllocs) {
+            if (!alloc.batchId) continue; // Stok unbatched legacy cukup dipulihkan di products.stockQty
+            byBatchId.set(alloc.batchId, (byBatchId.get(alloc.batchId) ?? 0) + alloc.qtyDeducted);
+          }
+
+          const sortedBatchIds = [...byBatchId.keys()].sort();
+          if (sortedBatchIds.length > 0) {
+            await tx
+              .select({ id: stockBatches.id })
+              .from(stockBatches)
+              .where(inArray(stockBatches.id, sortedBatchIds))
+              .for('update');
+
+            for (const bId of sortedBatchIds) {
+              const restoreQty = byBatchId.get(bId)!;
+              await tx
+                .update(stockBatches)
+                .set({
+                  currentQty: sql`${stockBatches.currentQty} + ${restoreQty}`,
+                  updatedAt:  now,
+                })
+                .where(eq(stockBatches.id, bId));
+            }
+          }
+          continue;
+        }
+
+        // 2b-ii. Fallback transaksi legacy (Reverse FEFO)
         const candidateBatches = await tx
           .select({
             id:         stockBatches.id,

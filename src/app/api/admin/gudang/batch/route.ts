@@ -12,6 +12,7 @@ import { db } from '@/lib/db/client';
 import {
   stockBatches,
   products,
+  suppliers,
   stockAdjustments,
   admins,
   discountPolicies,
@@ -106,6 +107,8 @@ export async function GET(req: NextRequest) {
         productUnit: products.unit,
         productTotalStock: products.stockQty,
         batchCode: stockBatches.batchCode,
+        supplierId: stockBatches.supplierId,
+        supplierName: suppliers.name,
         costPrice: stockBatches.costPrice,
         initialQty: stockBatches.initialQty,
         currentQty: stockBatches.currentQty,
@@ -117,6 +120,7 @@ export async function GET(req: NextRequest) {
       })
       .from(stockBatches)
       .innerJoin(products, eq(stockBatches.productId, products.id))
+      .leftJoin(suppliers, eq(stockBatches.supplierId, suppliers.id))
       .where(
         and(
           eq(products.isActive, true),
