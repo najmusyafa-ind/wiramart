@@ -628,12 +628,25 @@ describe('3. Public Schema v4.5, RLS Security, Index & Delivery Buckets (Read-On
       isIndexingEnabled({ VERCEL_ENV: 'production', NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://wiramart.vercel.app' }),
       true,
     );
+    // Regresi produksi Vercel: VERCEL_ENV=production tetap terindeks meski NEXT_PUBLIC_APP_URL lama masih localhost
+    assert.equal(
+      isIndexingEnabled({ VERCEL_ENV: 'production', NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'http://localhost:3000' }),
+      true,
+    );
+    assert.equal(
+      isIndexingEnabled({ VERCEL_ENV: 'production', NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://wiramart-staging.vercel.app' }),
+      false,
+    );
     assert.equal(
       isIndexingEnabled({ VERCEL_ENV: 'preview', NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://wiramart-staging.vercel.app' }),
       false,
     );
     assert.equal(
       isIndexingEnabled({ VERCEL_ENV: 'development', NODE_ENV: 'development', NEXT_PUBLIC_APP_URL: 'http://localhost:3000' }),
+      false,
+    );
+    assert.equal(
+      isIndexingEnabled({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'http://localhost:3000' }),
       false,
     );
     assert.equal(

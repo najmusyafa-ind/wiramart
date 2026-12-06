@@ -40,13 +40,29 @@ export function isIndexingEnabled(env: Record<string, string | undefined> = proc
   if (env.DISABLE_SEARCH_INDEXING === '1') {
     return false;
   }
+
   const appUrl = env.NEXT_PUBLIC_APP_URL?.trim() ?? '';
-  if (appUrl && /(?:localhost|127\.0\.0\.1|staging|preview)/i.test(appUrl)) {
+  const vercelProdUrl = env.VERCEL_PROJECT_PRODUCTION_URL?.trim() ?? '';
+  const vercelUrl = env.VERCEL_URL?.trim() ?? '';
+
+  // Blokir seluruh domain staging / preview secara eksplisit
+  if (
+    /(?:staging|preview)/i.test(appUrl) ||
+    /(?:staging|preview)/i.test(vercelProdUrl) ||
+    /(?:staging|preview)/i.test(vercelUrl)
+  ) {
     return false;
   }
+
   const vercelEnv = env.VERCEL_ENV;
   if (vercelEnv) {
+    // Pada Vercel Production, tetap izinkan indeks meski NEXT_PUBLIC_APP_URL masih default localhost
     return vercelEnv === 'production';
+  }
+
+  // Di luar Vercel (lokal / self-host), blokir localhost & non-production
+  if (appUrl && /(?:localhost|127\.0\.0\.1)/i.test(appUrl)) {
+    return false;
   }
   return env.NODE_ENV === 'production';
 }
