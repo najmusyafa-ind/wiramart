@@ -3594,8 +3594,8 @@ export default function PosPage() {
         </div>
       )}
 
-      {/* ── Banner Transisi Stok Supplier (Non-blocking, muncul hanya saat stok supplier habis) ── */}
-      {supplierTransitionBanner.length > 0 && (
+      {/* ── Banner Transisi Stok Supplier (Non-blocking, muncul setelah struk ditutup saat stok supplier habis) ── */}
+      {!showSuccess && supplierTransitionBanner.length > 0 && (
         <div
           role="status"
           aria-live="polite"
