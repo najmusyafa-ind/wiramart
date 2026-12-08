@@ -7,7 +7,7 @@
 // =============================================================
 
 import { z } from 'zod';
-import { eq, and, desc, isNull, gt } from 'drizzle-orm';
+import { eq, and, desc, isNull, gt, gte } from 'drizzle-orm';
 import { NextRequest } from 'next/server';
 import { db } from '@/lib/db/client';
 import { employees, shifts, shiftCashMovements } from '@/lib/db/schema';
@@ -19,6 +19,11 @@ import {
   recalculateGraceShiftShortage,
   writeGraceAuditLog,
 } from '@/lib/services/shiftShortageService';
+import {
+  findRecentDuplicateKasGerak,
+  KAS_GERAK_DUPLICATE_WINDOW_MS,
+  type DuplicateKasGerakMatch,
+} from '@/lib/services/shiftGuardService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -37,6 +42,7 @@ const kasGerakSchema = z.object({
     .string()
     .min(3, 'Catatan minimal 3 karakter')
     .max(500, 'Catatan maksimal 500 karakter'),
+  allowDuplicate: z.boolean().optional().default(false),
 });
 
 type KasGerakContextResult =
@@ -177,11 +183,30 @@ export async function POST(req: NextRequest): Promise<Response> {
     );
   }
 
-  const { movementType, category, amount, notes } = parsed.data;
+  const { movementType, category, amount, notes, allowDuplicate } = parsed.data;
   const now = new Date();
+  const normalizedCategory = category.trim().toUpperCase();
   const cleanNotes = ctx.isGraceMode ? `[Koreksi Jeda 5m] ${notes.trim()}` : notes.trim();
+  const duplicateWindowStart = new Date(now.getTime() - KAS_GERAK_DUPLICATE_WINDOW_MS);
 
-  const inserted = await db.transaction(async (tx) => {
+  type KasGerakTxOutcome =
+    | { kind: 'CLOSED' }
+    | { kind: 'DUPLICATE'; duplicate: DuplicateKasGerakMatch }
+    | {
+        kind: 'CREATED';
+        row: {
+          id: string;
+          movementType: string;
+          category: string;
+          amount: string;
+          notes: string;
+          isGraceCorrection: boolean;
+          createdAt: Date;
+          employeeId: string;
+        };
+      };
+
+  const txResult: KasGerakTxOutcome = await db.transaction(async (tx): Promise<KasGerakTxOutcome> => {
     const [lockedShift] = await tx
       .select({
         id: shifts.id,
@@ -203,7 +228,42 @@ export async function POST(req: NextRequest): Promise<Response> {
       .limit(1)
       .for('update');
 
-    if (!lockedShift) return null;
+    if (!lockedShift) return { kind: 'CLOSED' };
+
+    if (!allowDuplicate) {
+      const recentRows = await tx
+        .select({
+          id: shiftCashMovements.id,
+          movementType: shiftCashMovements.movementType,
+          category: shiftCashMovements.category,
+          amount: shiftCashMovements.amount,
+          notes: shiftCashMovements.notes,
+          createdAt: shiftCashMovements.createdAt,
+        })
+        .from(shiftCashMovements)
+        .where(
+          and(
+            eq(shiftCashMovements.shiftId, lockedShift.id),
+            gte(shiftCashMovements.createdAt, duplicateWindowStart),
+          ),
+        )
+        .orderBy(desc(shiftCashMovements.createdAt))
+        .limit(20);
+
+      const dup = findRecentDuplicateKasGerak(
+        recentRows,
+        {
+          movementType,
+          category: normalizedCategory,
+          amount,
+          notes: cleanNotes,
+        },
+        now.getTime(),
+      );
+      if (dup) {
+        return { kind: 'DUPLICATE', duplicate: dup };
+      }
+    }
 
     const [created] = await tx
       .insert(shiftCashMovements)
@@ -211,7 +271,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         shiftId: lockedShift.id,
         employeeId: ctx.employee.id,
         movementType,
-        category: category.trim().toUpperCase(),
+        category: normalizedCategory,
         amount: amount.toString(),
         notes: cleanNotes,
         isGraceCorrection: ctx.isGraceMode,
@@ -227,10 +287,10 @@ export async function POST(req: NextRequest): Promise<Response> {
         employeeId: shiftCashMovements.employeeId,
       });
 
-    return created;
+    return { kind: 'CREATED', row: created };
   });
 
-  if (!inserted) {
+  if (txResult.kind === 'CLOSED') {
     return apiError(
       ctx.isGraceMode
         ? 'Waktu koreksi jeda 5 menit sudah habis.'
@@ -239,6 +299,17 @@ export async function POST(req: NextRequest): Promise<Response> {
       409,
     );
   }
+
+  if (txResult.kind === 'DUPLICATE') {
+    const dup = txResult.duplicate;
+    return apiError(
+      `Catatan identik (Rp ${dup.amount.toLocaleString('id-ID')} - ${dup.notes}) baru tersimpan ${dup.secondsAgo} detik lalu. Cek Riwayat Shift dulu.`,
+      'DUPLICATE_KAS_GERAK',
+      409,
+    );
+  }
+
+  const inserted = txResult.row;
 
   let graceUpdate = null;
   if (ctx.isGraceMode) {

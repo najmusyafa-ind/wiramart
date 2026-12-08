@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   PlusCircle,
@@ -38,6 +38,7 @@ export interface GraceRecalcResult {
 
 interface KasGerakModalProps {
   isOpen: boolean;
+  initialTab?: 'CASH_OUT' | 'CASH_IN';
   onClose: () => void;
   onMovementAdded?: (graceUpdate?: GraceRecalcResult | null) => void;
 }
@@ -119,26 +120,43 @@ async function requestKasGerakSummary(signal?: AbortSignal): Promise<FetchKasGer
   }
 }
 
-export default function KasGerakModal({ isOpen, onClose, onMovementAdded }: KasGerakModalProps) {
+export default function KasGerakModal({
+  isOpen,
+  initialTab = 'CASH_OUT',
+  onClose,
+  onMovementAdded,
+}: KasGerakModalProps) {
   if (!isOpen) return null;
-  return <KasLaciBody onClose={onClose} onMovementAdded={onMovementAdded} />;
+  return (
+    <KasLaciBody
+      initialTab={initialTab}
+      onClose={onClose}
+      onMovementAdded={onMovementAdded}
+    />
+  );
 }
 
 function KasLaciBody({
+  initialTab,
   onClose,
   onMovementAdded,
 }: {
+  initialTab: 'CASH_OUT' | 'CASH_IN';
   onClose: () => void;
   onMovementAdded?: (graceUpdate?: GraceRecalcResult | null) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<'CASH_OUT' | 'CASH_IN'>('CASH_OUT');
-  const [category, setCategory] = useState<string>('BAYAR_TITIPAN');
+  const [activeTab, setActiveTab] = useState<'CASH_OUT' | 'CASH_IN'>(initialTab);
+  const [category, setCategory] = useState<string>(
+    initialTab === 'CASH_OUT' ? 'BAYAR_TITIPAN' : 'UANG_TIP',
+  );
   const [amountInput, setAmountInput] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
 
+  const submittingRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [fetchLoading, setFetchLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [movements, setMovements] = useState<MovementItem[]>([]);
@@ -174,12 +192,22 @@ function KasLaciBody({
     setActiveTab(tab);
     setCategory(tab === 'CASH_OUT' ? 'BAYAR_TITIPAN' : 'UANG_TIP');
     setError(null);
+    setDuplicateWarning(null);
     setSuccessMsg(null);
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (loading) return;
+  async function refreshSummary() {
+    const summaryRes = await requestKasGerakSummary();
+    if (summaryRes.ok) {
+      setMovements(summaryRes.data.movements);
+      setTotalOut(summaryRes.data.totalOut);
+      setTotalIn(summaryRes.data.totalIn);
+      setIsGraceMode(summaryRes.data.isGraceMode);
+    }
+  }
+
+  async function submitMovement(allowDuplicate: boolean) {
+    if (submittingRef.current || loading) return;
 
     const nominal = parseFloat(amountInput.replace(/\D/g, ''));
     if (isNaN(nominal) || nominal < 100) {
@@ -191,8 +219,10 @@ function KasLaciBody({
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
     setError(null);
+    setDuplicateWarning(null);
     setSuccessMsg(null);
 
     try {
@@ -204,14 +234,21 @@ function KasLaciBody({
           category,
           amount: nominal,
           notes: notes.trim(),
+          allowDuplicate,
         }),
       });
 
       const json = (await res.json()) as {
         error?: string;
+        code?: string;
         data?: { message?: string; graceUpdate?: GraceRecalcResult | null };
       };
       if (!res.ok) {
+        if (res.status === 409 && json.code === 'DUPLICATE_KAS_GERAK') {
+          setDuplicateWarning(json.error ?? 'Catatan identik baru saja tersimpan.');
+          await refreshSummary();
+          return;
+        }
         setError(json.error ?? 'Gagal menyimpan.');
         return;
       }
@@ -220,19 +257,20 @@ function KasLaciBody({
       setAmountInput('');
       setNotes('');
 
-      const summaryRes = await requestKasGerakSummary();
-      if (summaryRes.ok) {
-        setMovements(summaryRes.data.movements);
-        setTotalOut(summaryRes.data.totalOut);
-        setTotalIn(summaryRes.data.totalIn);
-        setIsGraceMode(summaryRes.data.isGraceMode);
-      }
+      await refreshSummary();
       if (onMovementAdded) onMovementAdded(json.data?.graceUpdate ?? null);
     } catch {
-      setError('Gangguan koneksi. Coba lagi.');
+      setError('Gangguan koneksi. Cek Riwayat Shift di bawah sebelum kirim ulang.');
+      await refreshSummary();
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    void submitMovement(false);
   }
 
   const currentCategories = activeTab === 'CASH_OUT' ? CATEGORIES_OUT : CATEGORIES_IN;
@@ -433,6 +471,51 @@ function KasLaciBody({
             </div>
           )}
 
+          {duplicateWarning && (
+            <div
+              role="alert"
+              style={{
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'hsl(38 92% 95%)',
+                border: '1px solid hsl(38 80% 70%)',
+                color: 'hsl(32 85% 24%)',
+                fontSize: '0.78rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontWeight: 600 }}>
+                <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{duplicateWarning}</span>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDuplicateWarning(null);
+                    setAmountInput('');
+                    setNotes('');
+                  }}
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1, minHeight: 36, fontSize: '0.76rem', fontWeight: 700 }}
+                >
+                  Batal (Sudah Ada)
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void submitMovement(true)}
+                  className="btn btn-danger btn-sm"
+                  style={{ flex: 1, minHeight: 36, fontSize: '0.76rem', fontWeight: 700 }}
+                >
+                  Tetap Simpan
+                </button>
+              </div>
+            </div>
+          )}
+
           {successMsg && (
             <div
               style={{
@@ -504,6 +587,7 @@ function KasLaciBody({
                 onChange={(e) => {
                   const val = e.target.value.replace(/\D/g, '');
                   setAmountInput(val ? parseInt(val, 10).toLocaleString('id-ID') : '');
+                  if (duplicateWarning) setDuplicateWarning(null);
                 }}
                 style={{ fontSize: '1.15rem', fontWeight: 800, minHeight: 46 }}
               />
@@ -531,10 +615,20 @@ function KasLaciBody({
                 className="form-input"
                 placeholder="Nama mitra / keperluan"
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(e) => {
+                  setNotes(e.target.value);
+                  if (duplicateWarning) setDuplicateWarning(null);
+                }}
                 maxLength={200}
                 style={{ minHeight: 44, fontSize: '0.9rem' }}
               />
+              {activeTab === 'CASH_OUT' &&
+                (category === 'BAYAR_TITIPAN' || category === 'BAYAR_SUPPLIER') &&
+                notes.includes(',') && (
+                  <div style={{ fontSize: '0.72rem', color: 'hsl(32 80% 34%)', marginTop: 4, fontWeight: 600 }}>
+                    Catat 1 baris per supplier supaya mudah dicek.
+                  </div>
+                )}
             </div>
 
             <button

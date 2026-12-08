@@ -184,9 +184,14 @@ export async function PATCH(req: NextRequest): Promise<Response> {
       amount: Number(m.amount ?? 0),
     }));
   const totalCashOut = potonganSupplier.reduce((acc, x) => acc + x.amount, 0);
-  const totalCashIn = movements
+  const kasMasukLain = movements
     .filter((m) => m.movementType === 'CASH_IN')
-    .reduce((acc, m) => acc + Number(m.amount ?? 0), 0);
+    .map((m) => ({
+      category: m.category,
+      notes: m.notes,
+      amount: Number(m.amount ?? 0),
+    }));
+  const totalCashIn = kasMasukLain.reduce((acc, x) => acc + x.amount, 0);
 
   // 6. Kontrol Fraud K3 + Penanda Tutup Awal Kuliah (Audio 4)
   let newAuditFlags = activeShift.auditFlags || 'NORMAL';
@@ -288,6 +293,7 @@ export async function PATCH(req: NextRequest): Promise<Response> {
       qrisMasuk: totalOmzetQris,
       totalPenjualan,
       potonganSupplier,
+      kasMasukLain,
       totalCashOut,
       totalCashIn,
       sisaCashKotakUang: actualCash !== undefined ? actualCash : null,

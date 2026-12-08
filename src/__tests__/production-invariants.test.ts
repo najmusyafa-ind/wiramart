@@ -38,6 +38,10 @@ import {
 } from '@/lib/utils/expiryPolicy';
 import { ProposeNewProductSchema } from '@/lib/services/stockReceiveService';
 import {
+  evaluateOpeningSerahTerima,
+  findRecentDuplicateKasGerak,
+} from '@/lib/services/shiftGuardService';
+import {
   buildWiramartJsonLd,
   getPublicSiteUrl,
   isIndexingEnabled,
@@ -770,5 +774,94 @@ describe('3. Public Schema v4.5, RLS Security, Index & Delivery Buckets (Read-On
       new Map(sample.map((r) => [r.id, r.stock_qty])),
     );
     assert.equal(pMap instanceof Map, true);
+  });
+
+  it('Invariant #22: Guard anti-duplikat Kas Laci (120 dtk) & evaluasi modal awal lintas vs sesama hari WIB', () => {
+    const baseTime = new Date('2026-12-07T09:36:35+07:00').getTime();
+    const existing = [
+      {
+        id: 'mv-1',
+        movementType: 'CASH_OUT',
+        category: 'BAYAR_SUPPLIER',
+        amount: '24000.00',
+        notes: 'Roti Kopi OK',
+        createdAt: new Date(baseTime),
+      },
+    ];
+
+    // 1. Double-klik identik dalam 27 detik (meski beda huruf besar/spasi) harus terblokir
+    const dup27s = findRecentDuplicateKasGerak(
+      existing,
+      {
+        movementType: 'CASH_OUT',
+        category: 'bayar_supplier',
+        amount: 24000,
+        notes: '  roti  kopi ok ',
+      },
+      baseTime + 27_000,
+    );
+    assert.notEqual(dup27s, null);
+    assert.equal(dup27s?.secondsAgo, 27);
+
+    // 2. Setelah lewat 120 detik (mis. 180 detik) diizinkan
+    const after180s = findRecentDuplicateKasGerak(
+      existing,
+      {
+        movementType: 'CASH_OUT',
+        category: 'BAYAR_SUPPLIER',
+        amount: 24000,
+        notes: 'Roti Kopi OK',
+      },
+      baseTime + 180_000,
+    );
+    assert.equal(after180s, null);
+
+    // 3. Supplier berbeda dalam 27 detik diizinkan
+    const diffSupplier = findRecentDuplicateKasGerak(
+      existing,
+      {
+        movementType: 'CASH_OUT',
+        category: 'BAYAR_SUPPLIER',
+        amount: 24000,
+        notes: 'Pangsit Kencur',
+      },
+      baseTime + 27_000,
+    );
+    assert.equal(diffSupplier, null);
+
+    // 4. Sesama hari WIB (Senin Pagi 11:25 -> Senin Siang 11:30): input 100.000 vs sisa 336.000 WAJIB terdeteksi selisih
+    const sameDayMistake = evaluateOpeningSerahTerima({
+      finalModalAwal: 100_000,
+      prevActualCash: 336_000,
+      prevClockOut: new Date('2026-12-07T11:25:00+07:00'),
+      now: new Date('2026-12-07T11:30:00+07:00'),
+      isTestingMode: false,
+    });
+    assert.equal(sameDayMistake.isSameDayHandover, true);
+    assert.equal(sameDayMistake.serahTerimaDiff, -236_000);
+    assert.equal(sameDayMistake.auditFlags, 'SERAH_TERIMA_SELISIH');
+
+    // 5. Sesama hari WIB cocok 336.000 -> 336.000 => NORMAL, diff 0
+    const sameDayMatch = evaluateOpeningSerahTerima({
+      finalModalAwal: 336_000,
+      prevActualCash: 336_000,
+      prevClockOut: new Date('2026-12-07T11:25:00+07:00'),
+      now: new Date('2026-12-07T11:30:00+07:00'),
+      isTestingMode: false,
+    });
+    assert.equal(sameDayMatch.serahTerimaDiff, 0);
+    assert.equal(sameDayMatch.auditFlags, 'NORMAL');
+
+    // 6. Lintas hari WIB (Jumat 15:10 -> Senin 07:45): reset standar Rp 100.000 tetap NORMAL (tanpa false positive)
+    const crossDayReset = evaluateOpeningSerahTerima({
+      finalModalAwal: 100_000,
+      prevActualCash: 174_500,
+      prevClockOut: new Date('2026-12-04T15:10:00+07:00'),
+      now: new Date('2026-12-07T07:45:00+07:00'),
+      isTestingMode: false,
+    });
+    assert.equal(crossDayReset.isSameDayHandover, false);
+    assert.equal(crossDayReset.serahTerimaDiff, null);
+    assert.equal(crossDayReset.auditFlags, 'NORMAL');
   });
 });

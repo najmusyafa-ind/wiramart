@@ -21,6 +21,7 @@ import { shifts, employees, SHIFT_SESSION_TYPES } from '@/lib/db/schema';
 import { verifyJwt } from '@/lib/utils/auth';
 import { apiOk, apiError } from '@/lib/utils/helpers';
 import { isCrossSessionPersistedShift, suggestOpeningSessionType } from '@/lib/services/activeShiftService';
+import { evaluateOpeningSerahTerima } from '@/lib/services/shiftGuardService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -123,25 +124,20 @@ export async function PATCH(req: NextRequest): Promise<Response> {
     .orderBy(desc(shifts.clockOut))
     .limit(1);
 
-  let serahTerimaDiff: number | null = null;
-  let auditFlags = 'NORMAL';
-
-  const MODAL_STANDAR_TOKO = 100_000;
   // Simpan nominal persis sesuai hitungan fisik kasir (0 .. 10.000.000) tanpa pemotongan paksa
   const finalModalAwal = Math.round(modalAwal);
-  const isModalStandarReset = Math.abs(finalModalAwal - MODAL_STANDAR_TOKO) <= 2000;
-
-  if (isTestingMode || isModalStandarReset) {
-    serahTerimaDiff = null;
-    auditFlags = 'NORMAL';
-  } else if (lastClosedShift && lastClosedShift.actualCash !== null) {
-    const prevActual = Number(lastClosedShift.actualCash);
-    serahTerimaDiff = finalModalAwal - prevActual;
-    const TOLERANSI_SERAH_TERIMA = 2000;
-    if (Math.abs(serahTerimaDiff) > TOLERANSI_SERAH_TERIMA) {
-      auditFlags = 'SERAH_TERIMA_SELISIH';
-    }
-  }
+  const openingEval = evaluateOpeningSerahTerima({
+    finalModalAwal,
+    prevActualCash:
+      lastClosedShift && lastClosedShift.actualCash !== null
+        ? Number(lastClosedShift.actualCash)
+        : null,
+    prevClockOut: lastClosedShift?.clockOut ? new Date(lastClosedShift.clockOut) : null,
+    now,
+    isTestingMode,
+  });
+  const serahTerimaDiff = openingEval.serahTerimaDiff;
+  const auditFlags = openingEval.auditFlags;
 
   const resolvedSessionType =
     requestedSessionType ?? (await suggestOpeningSessionType({ employeeId, now })).suggestedSession;

@@ -284,8 +284,8 @@ function BukaShiftOverlay({
   onClose?: () => void;
   onLogout?: () => void;
 }) {
-  // Default modal awal paten dari owner: Rp 100.000
-  const [modalInput, setModalInput] = useState('100000');
+  // Wajib isi sadar sesuai fisik kotak (tanpa pre-fill 100.000 agar tidak kepencet saat shift siang)
+  const [modalInput, setModalInput] = useState('');
   const [sessionType, setSessionType] = useState<'PAGI' | 'SIANG'>(
     suggestedSessionType ?? (getHourWib() >= 11 ? 'SIANG' : 'PAGI'),
   );
@@ -293,6 +293,7 @@ function BukaShiftOverlay({
   const [inputMode, setInputMode]   = useState<'QUICK' | 'CALCULATOR'>('QUICK');
   const [loading, setLoading]       = useState(false);
   const [error, setError]           = useState<string | null>(null);
+  const [confirmDiffNominal, setConfirmDiffNominal] = useState<number | null>(null);
   // Fase handover: jika ada kasir lain aktif, tampilkan konfirmasi dulu
   const [handoverConfirmed, setHandoverConfirmed] = useState(false);
 
@@ -306,14 +307,27 @@ function BukaShiftOverlay({
   const handleCalculatorChange = useCallback((total: number, counts: DenominasiMap) => {
     setBreakdown(counts);
     setModalInput(total.toString());
+    setConfirmDiffNominal(null);
   }, []);
 
-  async function handleBuka() {
+  async function handleBuka(bypassDiffConfirm = false) {
     const nominal = parseFloat(modalInput.replace(/\D/g, ''));
     if (isNaN(nominal) || nominal < 0) {
       setError('Masukkan nominal modal awal yang valid (boleh 0).');
       return;
     }
+
+    const prevActual =
+      lastClosedShift && lastClosedShift.actualCash > 0
+        ? Math.round(lastClosedShift.actualCash)
+        : null;
+    if (!bypassDiffConfirm && prevActual !== null && Math.abs(Math.round(nominal) - prevActual) > 2000) {
+      setConfirmDiffNominal(Math.round(nominal));
+      setError(null);
+      return;
+    }
+
+    setConfirmDiffNominal(null);
     setLoading(true);
     setError(null);
     try {
@@ -661,6 +675,7 @@ function BukaShiftOverlay({
                       const digits = e.target.value.replace(/\D/g, '');
                       setBreakdown({});
                       setModalInput(digits);
+                      setConfirmDiffNominal(null);
                     }}
                     style={{
                       fontSize: 'clamp(1.25rem, 5vw, 1.55rem)',
@@ -670,35 +685,39 @@ function BukaShiftOverlay({
                     }}
                   />
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBreakdown({});
-                        setModalInput('100000');
-                      }}
-                      className="btn btn-secondary"
-                      style={{ flex: '1 1 auto', minHeight: 36, fontSize: '0.74rem', fontWeight: 700 }}
-                    >
-                      Standar: Rp 100.000
-                    </button>
-                    {lastClosedShift && lastClosedShift.actualCash > 0 && lastClosedShift.actualCash !== 100_000 && (
+                    {lastClosedShift && lastClosedShift.actualCash > 0 && (
                       <button
                         type="button"
                         onClick={() => {
                           setBreakdown({});
                           setModalInput(String(lastClosedShift.actualCash));
+                          setConfirmDiffNominal(null);
                         }}
                         className="btn btn-secondary"
                         style={{
                           flex: '1 1 auto',
-                          minHeight: 36,
-                          fontSize: '0.74rem',
+                          minHeight: 38,
+                          fontSize: '0.75rem',
                           fontWeight: 700,
                           borderColor: 'var(--color-primary)',
                           color: 'var(--color-primary)',
                         }}
                       >
                         Sisa Shift Lalu: {rp(lastClosedShift.actualCash)}
+                      </button>
+                    )}
+                    {(!lastClosedShift || lastClosedShift.actualCash !== 100_000) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBreakdown({});
+                          setModalInput('100000');
+                          setConfirmDiffNominal(null);
+                        }}
+                        className="btn btn-secondary"
+                        style={{ flex: '1 1 auto', minHeight: 38, fontSize: '0.74rem', fontWeight: 700 }}
+                      >
+                        Standar: Rp 100.000
                       </button>
                     )}
                   </div>
@@ -729,6 +748,53 @@ function BukaShiftOverlay({
 
 
 
+              {confirmDiffNominal !== null && lastClosedShift && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'hsl(38 95% 95%)',
+                    border: '1.5px solid hsl(38 85% 58%)',
+                    color: 'hsl(32 88% 22%)',
+                    fontSize: '0.78rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, lineHeight: 1.45 }}>
+                    <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1, color: 'hsl(35 92% 40%)' }} />
+                    <span>
+                      Beda <strong>{rp(Math.abs(confirmDiffNominal - Math.round(lastClosedShift.actualCash)))}</strong> dari sisa shift lalu (<strong>{rp(lastClosedShift.actualCash)}</strong>). Yakin isi fisik kotak sekarang <strong>{rp(confirmDiffNominal)}</strong>?
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBreakdown({});
+                        setModalInput(String(lastClosedShift.actualCash));
+                        setConfirmDiffNominal(null);
+                      }}
+                      className="btn btn-secondary"
+                      style={{ flex: 1, minHeight: 38, fontSize: '0.75rem', fontWeight: 700 }}
+                    >
+                      Pakai {rp(lastClosedShift.actualCash)}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void handleBuka(true)}
+                      className="btn btn-primary"
+                      style={{ flex: 1, minHeight: 38, fontSize: '0.75rem', fontWeight: 700 }}
+                    >
+                      Ya, Buka {rp(confirmDiffNominal)}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {error && (
                 <div style={{ padding: 'var(--space-2) var(--space-3)', borderRadius: 'var(--radius-md)', background: 'var(--color-error-light)', fontSize: '0.8rem', color: 'var(--color-error)', display: 'flex', gap: 8, alignItems: 'flex-start' }}>
                   <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
@@ -738,7 +804,7 @@ function BukaShiftOverlay({
 
               <button
                 id="btn-buka-shift"
-                onClick={handleBuka}
+                onClick={() => void handleBuka(false)}
                 className="btn btn-primary"
                 disabled={loading || modalInput === ''}
                 style={{ width: '100%', minHeight: 52, fontSize: 'var(--text-base)', gap: 'var(--space-2)' }}
@@ -1845,6 +1911,11 @@ export default function PosPage() {
     movements: Array<{ id: string; movementType: string; category: string; amount: string; notes: string }>;
   } | null>(null);
   const [showKasGerak, setShowKasGerak] = useState(false);
+  const [kasGerakInitialTab, setKasGerakInitialTab] = useState<'CASH_OUT' | 'CASH_IN'>('CASH_OUT');
+  const openKasGerak = (tab: 'CASH_OUT' | 'CASH_IN' = 'CASH_OUT') => {
+    setKasGerakInitialTab(tab);
+    setShowKasGerak(true);
+  };
   const [showSisaMakanan, setShowSisaMakanan] = useState(false);
   const [showTitipanModal, setShowTitipanModal] = useState(false);
   const [showSetoranSupplierModal, setShowSetoranSupplierModal] = useState(false);
@@ -1891,6 +1962,7 @@ export default function PosPage() {
       qrisMasuk: number;
       totalPenjualan: number;
       potonganSupplier: Array<{ category: string; notes: string; amount: number }>;
+      kasMasukLain?: Array<{ category: string; notes: string; amount: number }>;
       totalCashOut: number;
       totalCashIn: number;
       sisaCashKotakUang: number | null;
@@ -3023,7 +3095,7 @@ export default function PosPage() {
                   type="button"
                   onClick={() => {
                     setShowTutupConfirm(false);
-                    setShowKasGerak(true);
+                    openKasGerak('CASH_OUT');
                   }}
                   className="btn btn-secondary"
                   style={{ minHeight: 36, fontSize: '0.74rem', fontWeight: 700, marginTop: 2 }}
@@ -3183,7 +3255,7 @@ export default function PosPage() {
                       type="button"
                       onClick={() => {
                         setShowTutupConfirm(false);
-                        setShowKasGerak(true);
+                        openKasGerak('CASH_OUT');
                       }}
                       style={{
                         minHeight: 36,
@@ -3199,6 +3271,46 @@ export default function PosPage() {
                       }}
                     >
                       Catat Kas Laci
+                    </button>
+                  </div>
+                )}
+                {/\b(tip|tips)\b/i.test(tutupNotes) && (tutupKasSummary?.totalCashIn ?? 0) === 0 && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: '8px 10px',
+                      borderRadius: 'var(--radius-md)',
+                      background: 'hsl(145 60% 95%)',
+                      border: '1px solid hsl(145 55% 75%)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ fontSize: '0.74rem', color: 'hsl(145 60% 22%)', lineHeight: 1.4 }}>
+                      <strong>Tip tunai di laci belum dicatat di Kas Laci.</strong> Catat lewat Uang Tip agar saldo fisik pas.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTutupConfirm(false);
+                        openKasGerak('CASH_IN');
+                      }}
+                      style={{
+                        minHeight: 36,
+                        padding: '4px 10px',
+                        borderRadius: 8,
+                        border: '1px solid hsl(145 55% 60%)',
+                        background: '#ffffff',
+                        color: 'hsl(145 65% 24%)',
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    >
+                      Catat Uang Tip
                     </button>
                   </div>
                 )}
@@ -3416,7 +3528,7 @@ export default function PosPage() {
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                         <button
                           type="button"
-                          onClick={() => setShowKasGerak(true)}
+                          onClick={() => openKasGerak('CASH_OUT')}
                           className="btn btn-secondary"
                           style={{ flex: '1 1 auto', minHeight: 38, fontSize: '0.74rem', fontWeight: 700, padding: '4px 8px' }}
                         >
@@ -3502,6 +3614,10 @@ export default function PosPage() {
                     )}
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: '#475569' }}>Jumlah Transaksi</span>
+                    <strong>{tutupResult.txCount} struk</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: '#475569' }}>Cash Masuk (Penjualan)</span>
                     <strong>Rp {Math.round(tutupResult.handoverSummary.cashMasuk).toLocaleString('id-ID')}</strong>
                   </div>
@@ -3522,6 +3638,19 @@ export default function PosPage() {
                         <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#334155' }}>
                           <span>• {p.notes}</span>
                           <span>-Rp {Math.round(p.amount).toLocaleString('id-ID')}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {tutupResult.handoverSummary.kasMasukLain && tutupResult.handoverSummary.kasMasukLain.length > 0 && (
+                    <div style={{ borderTop: '1px dashed #cbd5e1', paddingTop: 4 }}>
+                      <div style={{ fontWeight: 700, color: '#15803d', marginBottom: 3 }}>
+                        Kas Masuk / Uang Tip (+Rp {Math.round(tutupResult.handoverSummary.totalCashIn).toLocaleString('id-ID')}):
+                      </div>
+                      {tutupResult.handoverSummary.kasMasukLain.map((k, idx) => (
+                        <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#334155' }}>
+                          <span>• {k.notes}</span>
+                          <span>+Rp {Math.round(k.amount).toLocaleString('id-ID')}</span>
                         </div>
                       ))}
                     </div>
@@ -3563,6 +3692,12 @@ export default function PosPage() {
                               ...h.potonganSupplier.map((p) => `- ${p.notes}: Rp ${Math.round(p.amount).toLocaleString('id-ID')}`),
                             ]
                           : ['Potongan Bayar Supplier: Rp 0']),
+                        ...(h.kasMasukLain && h.kasMasukLain.length > 0
+                          ? [
+                              `Kas Masuk / Uang Tip:`,
+                              ...h.kasMasukLain.map((k) => `- ${k.notes}: Rp ${Math.round(k.amount).toLocaleString('id-ID')}`),
+                            ]
+                          : []),
                         `Sisa Cash Fisik di Kotak Uang: ${h.sisaCashKotakUang !== null ? `Rp ${Math.round(h.sisaCashKotakUang).toLocaleString('id-ID')}` : '-'}`,
                         `(Lampirkan foto bukti QRIS di grup khusus karyawan)`,
                       ];
@@ -4515,7 +4650,7 @@ export default function PosPage() {
                   className="pos-drawer-link"
                   onClick={() => {
                     setShowKasirMenu(false);
-                    setShowKasGerak(true);
+                    openKasGerak('CASH_OUT');
                   }}
                   style={{ textAlign: 'left' }}
                 >
@@ -4767,6 +4902,7 @@ export default function PosPage() {
       {/* ── Modal Kas Laci (Uang Keluar / Masuk) ────────────────── */}
       <KasGerakModal
         isOpen={showKasGerak}
+        initialTab={kasGerakInitialTab}
         onClose={() => setShowKasGerak(false)}
         onMovementAdded={(graceUpdate) => applyGraceUpdateToTutupResult(graceUpdate)}
       />
