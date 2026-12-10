@@ -580,7 +580,6 @@ export default function KasirLoginPage() {
         role="main"
         style={{
           maxWidth: activeTab === 'presensi' ? 520 : 420,
-          overflowX: 'hidden',
           transition: 'max-width 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
         }}
       >

@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter, JetBrains_Mono } from 'next/font/google';
 import { buildWiramartJsonLd, getPublicSiteUrl, isIndexingEnabled } from '@/lib/utils/seo';
+import { buildSeasonalPrePaintScript } from '@/lib/utils/seasonalTheme';
+import SeasonalOverlay from '@/components/SeasonalOverlay';
 import './globals.css';
 
 // next/font: self-hosted, zero FOIT, tidak blokir render
@@ -107,16 +109,26 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   const jsonLd = buildWiramartJsonLd(siteUrl);
+  const seasonalPrePaintScript = buildSeasonalPrePaintScript();
 
   return (
     // Terapkan font variable di <html> sehingga SEMUA elemen turunan mewarisi
     // h1, h2, p, span, button, a, input — semua inherit via var(--font-sans)
-    <html lang="id" className={`${inter.variable} ${jetbrainsMono.variable}`} data-scroll-behavior="smooth">
+    <html
+      lang="id"
+      className={`${inter.variable} ${jetbrainsMono.variable}`}
+      data-scroll-behavior="smooth"
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: seasonalPrePaintScript }} />
+      </head>
       <body>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
+        <SeasonalOverlay />
         {children}
       </body>
     </html>

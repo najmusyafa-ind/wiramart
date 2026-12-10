@@ -42,6 +42,15 @@ import {
   findRecentDuplicateKasGerak,
 } from '@/lib/services/shiftGuardService';
 import {
+  buildSeasonalPrePaintScript,
+  isIdulfitriWindow,
+  msUntilNextWibMidnight,
+  resolveActiveSeason,
+  resolveSeasonalVisualMode,
+  SEASON_CONFIGS,
+  toWibYmd,
+} from '@/lib/utils/seasonalTheme';
+import {
   buildWiramartJsonLd,
   getPublicSiteUrl,
   isIndexingEnabled,
@@ -863,5 +872,61 @@ describe('3. Public Schema v4.5, RLS Security, Index & Delivery Buckets (Read-On
     assert.equal(crossDayReset.isSameDayHandover, false);
     assert.equal(crossDayReset.serahTerimaDiff, null);
     assert.equal(crossDayReset.auditFlags, 'NORMAL');
+  });
+
+  it('Invariant #23: Tema musiman otomatis WIB (5 musim, prioritas Idulfitri > Imlek, UTC+7 deterministik, & aset stiker lengkap)', () => {
+    // 1. Natal: 10 Des – 26 Des
+    assert.equal(resolveActiveSeason('2026-12-09'), 'normal');
+    assert.equal(resolveActiveSeason('2026-12-10'), 'natal');
+    assert.equal(resolveActiveSeason('2026-12-25'), 'natal');
+    assert.equal(resolveActiveSeason('2026-12-26'), 'natal');
+
+    // 2. Tahun Baru: 27 Des – 3 Jan
+    assert.equal(resolveActiveSeason('2026-12-27'), 'tahun-baru');
+    assert.equal(resolveActiveSeason('2026-12-31'), 'tahun-baru');
+    assert.equal(resolveActiveSeason('2027-01-01'), 'tahun-baru');
+    assert.equal(resolveActiveSeason('2027-01-03'), 'tahun-baru');
+    assert.equal(resolveActiveSeason('2027-01-04'), 'normal');
+
+    // 3. Imlek, Ramadan & 17 Agustus (termasuk batas 2027–2035)
+    assert.equal(resolveActiveSeason('2027-02-05'), 'imlek');
+    assert.equal(resolveActiveSeason('2027-02-15'), 'ramadan');
+    assert.equal(resolveActiveSeason('2027-08-17'), 'agustus');
+    assert.equal(resolveActiveSeason('2027-08-21'), 'normal');
+    assert.equal(resolveActiveSeason('2034-02-19'), 'imlek');
+
+    // 4. Bugfix C4: 2029 & 2030 Hari Raya Idulfitri WAJIB menang atas Imlek
+    assert.equal(resolveActiveSeason('2029-02-14'), 'ramadan');
+    assert.equal(resolveActiveSeason('2029-02-15'), 'ramadan');
+    assert.equal(resolveActiveSeason('2030-02-04'), 'ramadan');
+    assert.equal(isIdulfitriWindow('2027-02-15'), false);
+    assert.equal(isIdulfitriWindow('2027-03-10'), true);
+    assert.equal(isIdulfitriWindow('2029-02-14'), true);
+
+    // 5. Bugfix M2: toWibYmd UTC+7 deterministik & anti-input rusak
+    assert.equal(toWibYmd(new Date('2026-12-09T16:59:59.000Z')), '2026-12-09');
+    assert.equal(toWibYmd(new Date('2026-12-09T17:00:00.000Z')), '2026-12-10');
+    assert.equal(resolveActiveSeason('invalid-date'), 'normal');
+
+    // 6. Bugfix M1 & C3: timer tengah malam & pre-paint script valid
+    const msLeft = msUntilNextWibMidnight(new Date('2026-12-10T12:00:00+07:00'));
+    assert.ok(msLeft > 11 * 3600 * 1000 && msLeft < 13 * 3600 * 1000);
+    const script = buildSeasonalPrePaintScript();
+    assert.ok(script.includes('data-season') && script.includes('previewSeason'));
+
+    // 7. Kelengkapan 3 stiker 3D pada seluruh 5 musim aktif
+    for (const sid of ['natal', 'tahun-baru', 'imlek', 'ramadan', 'agustus'] as const) {
+      assert.ok(SEASON_CONFIGS[sid].mascotSrc, `${sid} harus punya mascotSrc`);
+      assert.ok(SEASON_CONFIGS[sid].companionSrc, `${sid} harus punya companionSrc`);
+      assert.ok(SEASON_CONFIGS[sid].charmSrc, `${sid} harus punya charmSrc`);
+    }
+
+    // 8. Mode visual: publik/login festive, POS/Gudang/Manager subtle
+    assert.equal(resolveSeasonalVisualMode('/'), 'festive');
+    assert.equal(resolveSeasonalVisualMode('/order'), 'festive');
+    assert.equal(resolveSeasonalVisualMode('/kasir/login'), 'festive');
+    assert.equal(resolveSeasonalVisualMode('/kasir/pos'), 'subtle');
+    assert.equal(resolveSeasonalVisualMode('/gudang'), 'subtle');
+    assert.equal(resolveSeasonalVisualMode('/manager/laporan'), 'subtle');
   });
 });

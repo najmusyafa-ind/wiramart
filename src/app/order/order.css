@@ -95,7 +95,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--pwa-radius-md);
-  background: linear-gradient(135deg, var(--pwa-primary), hsl(145, 60%, 24%));
+  background: linear-gradient(135deg, var(--pwa-primary), var(--pwa-primary-hover));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -184,7 +184,7 @@
 /* ── Campus Delivery Notice Banner ────────────────────────── */
 
 .pwa-campus-banner {
-  background: linear-gradient(135deg, hsl(145, 55%, 16%), hsl(145, 65%, 26%));
+  background: linear-gradient(135deg, var(--pwa-primary-hover), var(--pwa-primary));
   color: var(--pwa-text-inverse);
   padding: 8px 10px 8px 14px;
   border-radius: var(--pwa-radius-md);
@@ -427,7 +427,7 @@
 .pwa-card-image-wrap {
   width: 100%;
   aspect-ratio: 1 / 0.92;
-  background: linear-gradient(135deg, hsl(145, 28%, 95%), hsl(145, 22%, 89%));
+  background: linear-gradient(135deg, var(--pwa-primary-subtle), var(--pwa-primary-light));
   position: relative;
   overflow: hidden;
   display: flex;
@@ -448,7 +448,7 @@
 }
 
 .pwa-card-image-wrap.pwa-visual-general {
-  background: radial-gradient(circle at 30% 25%, hsl(145, 50%, 94%), hsl(160, 38%, 86%));
+  background: radial-gradient(circle at 30% 25%, var(--pwa-primary-subtle), var(--pwa-primary-light));
 }
 
 .pwa-card-image {
@@ -463,7 +463,7 @@
 }
 
 .pwa-card-fallback-icon {
-  color: hsl(145, 45%, 28%);
+  color: var(--pwa-primary-text);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -700,7 +700,7 @@
   font: inherit;
   text-align: left;
   min-height: 56px;
-  background: linear-gradient(135deg, hsl(145, 65%, 26%), hsl(145, 70%, 18%));
+  background: linear-gradient(135deg, var(--pwa-primary), var(--pwa-primary-hover));
   color: var(--pwa-text-inverse);
   border-radius: var(--pwa-radius-lg);
   padding: 10px 14px;
@@ -933,7 +933,7 @@
 .pwa-btn-checkout {
   width: 100%;
   min-height: 48px;
-  background: linear-gradient(135deg, var(--pwa-primary), hsl(145, 65%, 26%));
+  background: linear-gradient(135deg, var(--pwa-primary), var(--pwa-primary-hover));
   color: var(--pwa-text-inverse);
   border-radius: var(--pwa-radius-md);
   font-size: 14px;
@@ -1140,7 +1140,7 @@ textarea.pwa-input { padding: 12px 14px; min-height: 76px; resize: vertical; }
   min-height: 48px;
   border: none;
   border-radius: var(--pwa-radius-md);
-  background: linear-gradient(135deg, var(--pwa-primary), hsl(145, 65%, 26%));
+  background: linear-gradient(135deg, var(--pwa-primary), var(--pwa-primary-hover));
   color: var(--pwa-text-inverse);
   font-size: 14.5px;
   font-weight: 700;
@@ -1335,7 +1335,7 @@ textarea.pwa-input { padding: 12px 14px; min-height: 76px; resize: vertical; }
   text-align: center;
   padding: 16px;
   border-radius: var(--pwa-radius-lg);
-  background: linear-gradient(135deg, hsl(145, 55%, 16%), hsl(145, 65%, 26%));
+  background: linear-gradient(135deg, var(--pwa-primary-hover), var(--pwa-primary));
   color: var(--pwa-text-inverse);
 }
 .pwa-pin-code {
@@ -1736,7 +1736,7 @@ textarea.pwa-input { padding: 12px 14px; min-height: 76px; resize: vertical; }
 .pwa-welcome-hero {
   position: relative;
   height: 175px;
-  background: linear-gradient(135deg, hsl(145, 65%, 24%), hsl(145, 70%, 14%));
+  background: linear-gradient(135deg, var(--pwa-primary), var(--pwa-primary-hover));
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -1898,7 +1898,7 @@ textarea.pwa-input { padding: 12px 14px; min-height: 76px; resize: vertical; }
   min-height: 50px;
   border: none;
   border-radius: 16px;
-  background: linear-gradient(135deg, var(--pwa-primary), hsl(145, 68%, 24%));
+  background: linear-gradient(135deg, var(--pwa-primary), var(--pwa-primary-hover));
   color: var(--pwa-text-inverse);
   font-size: 15px;
   font-weight: 800;
@@ -2010,7 +2010,7 @@ textarea.pwa-input { padding: 12px 14px; min-height: 76px; resize: vertical; }
   gap: 5px;
   padding: 6px 11px;
   border-radius: var(--pwa-radius-full);
-  background: linear-gradient(135deg, hsl(145, 65%, 28%), hsl(145, 70%, 22%));
+  background: linear-gradient(135deg, var(--pwa-primary), var(--pwa-primary-hover));
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.25);
   font-size: 11.5px;
@@ -2075,8 +2075,8 @@ textarea.pwa-input { padding: 12px 14px; min-height: 76px; resize: vertical; }
   margin: 10px 16px 2px 16px;
   padding: 8px 10px;
   border-radius: 14px;
-  background: linear-gradient(135deg, hsl(145, 55%, 96%), hsl(45, 85%, 96%));
-  border: 1px solid hsl(145, 45%, 80%);
+  background: linear-gradient(135deg, var(--pwa-primary-light), var(--pwa-accent-light));
+  border: 1px solid var(--pwa-border);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2100,7 +2100,7 @@ textarea.pwa-input { padding: 12px 14px; min-height: 76px; resize: vertical; }
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: linear-gradient(135deg, hsl(145, 65%, 30%), hsl(145, 70%, 22%));
+  background: linear-gradient(135deg, var(--pwa-primary), var(--pwa-primary-hover));
   color: #ffffff;
   display: flex;
   align-items: center;
@@ -2119,7 +2119,7 @@ textarea.pwa-input { padding: 12px 14px; min-height: 76px; resize: vertical; }
 .pwa-install-smart-strip__text strong {
   font-size: 12.5px;
   font-weight: 800;
-  color: hsl(145, 70%, 20%);
+  color: var(--pwa-primary-text);
   line-height: 1.25;
 }
 
@@ -2132,7 +2132,7 @@ textarea.pwa-input { padding: 12px 14px; min-height: 76px; resize: vertical; }
 .pwa-install-smart-strip__cta {
   padding: 6px 11px;
   border-radius: var(--pwa-radius-full);
-  background: hsl(145, 65%, 28%);
+  background: var(--pwa-primary);
   color: #ffffff;
   font-size: 11.5px;
   font-weight: 800;

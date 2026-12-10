@@ -15,7 +15,14 @@ export default async function KasirLayout({ children }: { children: React.ReactN
   }
 
   return (
-    <div style={{ height: '100dvh', maxHeight: '100dvh', overflow: 'hidden', position: 'relative' }}>
+    <div
+      style={{
+        height: 'calc(100dvh - var(--wm-banner-h, 0px))',
+        maxHeight: 'calc(100dvh - var(--wm-banner-h, 0px))',
+        overflow: 'hidden',
+        position: 'relative',
+      }}
+    >
       {children}
     </div>
   );

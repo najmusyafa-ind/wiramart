@@ -140,8 +140,8 @@
   --shadow-md:  0 4px 12px hsla(145, 30%, 10%, 0.10), 0 2px 4px hsla(145, 30%, 10%, 0.06);
   --shadow-lg:  0 8px 24px hsla(145, 30%, 10%, 0.12), 0 4px 8px hsla(145, 30%, 10%, 0.06);
   --shadow-xl:  0 16px 48px hsla(145, 30%, 10%, 0.14), 0 8px 16px hsla(145, 30%, 10%, 0.06);
-  --shadow-primary: 0 4px 16px hsla(145, 63%, 32%, 0.30);
-  --shadow-primary-hover: 0 6px 20px hsla(145, 63%, 32%, 0.40);
+  --shadow-primary: 0 4px 16px hsla(var(--color-primary-h), var(--color-primary-s), var(--color-primary-l), 0.30);
+  --shadow-primary-hover: 0 6px 20px hsla(var(--color-primary-h), var(--color-primary-s), var(--color-primary-l), 0.40);
 }
 
 /* ---------- MOTION TOKENS ---------- */
@@ -845,7 +845,7 @@ button:not(:disabled):not(.no-tactile):active,
   border-right: 1px solid var(--color-sidebar-border);
   position: sticky;
   top: 0;
-  height: 100svh;
+  height: calc(100svh - var(--wm-banner-h, 0px));
   overflow-y: auto;
 }
 
@@ -959,8 +959,8 @@ button:not(:disabled):not(.no-tactile):active,
 
 /* Menu trigger button — pill bersih di mobile (< 1024px) */
 .btn-hamburger {
-  background: hsl(145, 45%, 94%);
-  border: 1px solid hsl(145, 32%, 85%);
+  background: var(--color-primary-light);
+  border: 1px solid var(--color-border);
   cursor: pointer;
   color: var(--color-primary);
   display: inline-flex;
@@ -980,7 +980,7 @@ button:not(:disabled):not(.no-tactile):active,
 }
 
 .btn-hamburger:hover {
-  background-color: hsl(145, 45%, 89%);
+  background-color: var(--color-primary-surface);
 }
 
 .btn-hamburger:active {
@@ -1063,12 +1063,12 @@ button:not(:disabled):not(.no-tactile):active,
 
   .admin-bottom-nav__item:active {
     transform: scale(0.95);
-    background-color: hsl(145, 45%, 94%);
+    background-color: var(--color-primary-light);
   }
 
   .admin-bottom-nav__item.active {
     color: var(--color-primary);
-    background-color: hsl(145, 55%, 93%);
+    background-color: var(--color-primary-light);
   }
 
   .admin-bottom-nav__icon {
@@ -1152,7 +1152,7 @@ button:not(:disabled):not(.no-tactile):active,
 .sidebar-section-group + .sidebar-section-group {
   margin-top: var(--space-2);
   padding-top: var(--space-2);
-  border-top: 1px solid hsla(145, 25%, 35%, 0.35);
+  border-top: 1px solid var(--color-sidebar-border);
 }
 
 .sidebar-section-label {
@@ -1790,8 +1790,8 @@ button:not(:disabled):not(.no-tactile):active,
 }
 
 .pos-fitur-btn {
-  background: linear-gradient(135deg, hsl(142, 65%, 26%) 0%, hsl(142, 70%, 20%) 100%);
-  border: 1px solid hsl(142, 60%, 42%);
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-hover) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: var(--radius-md);
   padding: 6px 12px;
   color: white;
@@ -2236,8 +2236,8 @@ button:not(:disabled):not(.no-tactile):active,
     display: grid !important;
     grid-template-columns: 1fr 360px !important;
     grid-template-rows: 54px 1fr !important;
-    height: 100svh !important;
-    max-height: 100svh !important;
+    height: calc(100svh - var(--wm-banner-h, 0px)) !important;
+    max-height: calc(100svh - var(--wm-banner-h, 0px)) !important;
     overflow: hidden !important;
   }
 
@@ -2311,8 +2311,8 @@ button:not(:disabled):not(.no-tactile):active,
   .layout-pos {
     display: flex !important;
     flex-direction: column !important;
-    height: 100dvh !important;
-    max-height: 100dvh !important;
+    height: calc(100dvh - var(--wm-banner-h, 0px)) !important;
+    max-height: calc(100dvh - var(--wm-banner-h, 0px)) !important;
     overflow: hidden !important;
     position: relative !important;
   }
@@ -4405,6 +4405,779 @@ button:not(:disabled):not(.no-tactile):active,
     gap: 8px;
   }
 }
+
+/* ==========================================================
+   SEASONAL THEME LAYER v2 — 5 Musim Setara Kualitas (WCAG AAA)
+   Aktif otomatis via pre-paint script <html data-season="...">
+   Di luar tanggal event (normal), 0 override & 0 elemen tambahan.
+   Semua permukaan kerja putih & warna status semantik dijaga utuh.
+   ========================================================== */
+
+/* 1. NATAL (10 Des – 26 Des): Pine Green, Warm Crimson & Gold */
+html[data-season="natal"] {
+  --color-primary-h: 154;
+  --color-primary-s: 58%;
+  --color-primary-l: 25%;
+  --color-primary-surface: hsl(154, 38%, 93%);
+  --color-secondary:       hsl(352, 70%, 44%);
+  --color-secondary-hover: hsl(352, 70%, 36%);
+  --color-accent:          hsl(43, 94%, 50%);
+  --color-accent-light:    hsl(43, 92%, 94%);
+  --color-accent-text:     hsl(30, 82%, 18%);
+  --color-bg:              hsl(40, 24%, 97%);
+  --color-sidebar-bg:      hsl(154, 60%, 14%);
+  --color-sidebar-hover:   hsl(154, 54%, 21%);
+  --color-sidebar-active:  hsl(352, 70%, 42%);
+  --color-sidebar-text:    hsl(42, 48%, 92%);
+  --color-sidebar-muted:   hsl(154, 24%, 66%);
+  --color-sidebar-border:  hsl(154, 46%, 20%);
+
+  --pwa-primary:           hsl(154, 58%, 25%);
+  --pwa-primary-hover:     hsl(154, 62%, 19%);
+  --pwa-primary-text:      hsl(154, 60%, 22%);
+  --pwa-primary-light:     hsl(150, 38%, 93%);
+  --pwa-primary-subtle:    hsl(40, 28%, 97%);
+  --pwa-accent:            hsl(43, 94%, 50%);
+  --pwa-accent-light:      hsl(43, 92%, 94%);
+  --pwa-accent-text:       hsl(30, 82%, 18%);
+  --pwa-bg:                hsl(40, 24%, 97%);
+  --pwa-border:            hsl(154, 18%, 86%);
+
+  --wm-charm-img: url('/seasonal/natal-mittens.webp');
+  --wm-companion-img: url('/seasonal/natal-reindeer.webp');
+  --wm-sidebar-top-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 20'%3E%3Cpath d='M0,0 L260,0 L260,6 C248,7 242,18 236,7 C224,5 206,10 190,6 C178,7 173,16 167,6 C154,5 135,9 118,6 C106,7 100,19 94,7 C80,5 62,10 46,6 C35,7 29,17 23,7 C13,5 5,6 0,6 Z' fill='%23eef8ff' fill-opacity='0.94'/%3E%3C/svg%3E");
+  --wm-auth-top-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 16'%3E%3Cpath d='M0,7 C22,1 48,1 72,5 C98,0 130,1 156,5 C182,0 214,1 240,7 L240,9 C226,10 221,15 215,9 C198,8 178,11 162,9 C148,10 142,14 136,9 C118,8 96,11 78,9 C64,10 58,15 52,9 C34,8 16,10 0,9 Z' fill='%23ffffff' stroke='%23bae6fd' stroke-width='0.8'/%3E%3C/svg%3E");
+  --wm-pos-cap-bg: linear-gradient(180deg, rgba(238, 248, 255, 0.92) 0%, rgba(186, 230, 253, 0.35) 65%, rgba(255, 255, 255, 0) 100%);
+  --wm-card-top-tint: linear-gradient(180deg, rgba(224, 242, 254, 0.85) 0%, rgba(255, 255, 255, 0) 100%);
+}
+
+html[data-season="natal"] .auth-wrapper {
+  background: linear-gradient(135deg, hsl(154, 62%, 13%) 0%, hsl(154, 56%, 22%) 55%, hsl(352, 48%, 22%) 100%);
+}
+
+html[data-season="natal"] .lp-hero__overlay {
+  background: linear-gradient(to bottom, hsla(154, 68%, 10%, 0.62) 0%, hsla(154, 58%, 11%, 0.74) 48%, hsla(154, 56%, 7%, 0.92) 100%);
+}
+
+html[data-season="natal"] .lp-announcement__badge {
+  background: hsl(352, 72%, 44%);
+  color: #ffffff;
+}
+
+html[data-season="natal"] .wiramart-pwa-root {
+  background-color: hsl(154, 20%, 91%);
+}
+
+/* 2. TAHUN BARU (27 Des – 3 Jan): Base Hijau UNPERBA + Aksen Champagne Gold & Bintang */
+html[data-season="tahun-baru"] {
+  --color-primary-h: 150;
+  --color-primary-s: 58%;
+  --color-primary-l: 26%;
+  --color-primary-surface: hsl(150, 38%, 93%);
+  --color-secondary:       hsl(42, 84%, 52%);
+  --color-secondary-hover: hsl(42, 84%, 44%);
+  --color-accent:          hsl(42, 88%, 54%);
+  --color-accent-light:    hsl(43, 92%, 94%);
+  --color-accent-text:     hsl(220, 62%, 14%);
+  --color-bg:              hsl(44, 24%, 97%);
+  --color-sidebar-bg:      hsl(150, 56%, 14%);
+  --color-sidebar-hover:   hsl(150, 50%, 20%);
+  --color-sidebar-active:  hsl(42, 84%, 56%);
+  --color-sidebar-text:    hsl(44, 46%, 93%);
+  --color-sidebar-muted:   hsl(150, 22%, 66%);
+  --color-sidebar-border:  hsl(150, 44%, 21%);
+
+  --pwa-primary:           hsl(150, 58%, 26%);
+  --pwa-primary-hover:     hsl(150, 62%, 20%);
+  --pwa-primary-text:      hsl(150, 60%, 22%);
+  --pwa-primary-light:     hsl(150, 38%, 93%);
+  --pwa-primary-subtle:    hsl(44, 28%, 97%);
+  --pwa-accent:            hsl(42, 88%, 54%);
+  --pwa-accent-light:      hsl(43, 92%, 94%);
+  --pwa-accent-text:       hsl(220, 62%, 14%);
+  --pwa-bg:                hsl(44, 24%, 97%);
+  --pwa-border:            hsl(150, 18%, 86%);
+
+  --wm-charm-img: url('/seasonal/tahun-baru-charm.webp');
+  --wm-companion-img: url('/seasonal/tahun-baru-bear.webp');
+  --wm-sidebar-top-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 18'%3E%3Cpath d='M0,4 Q65,15 130,6 T260,4' fill='none' stroke='%23eab338' stroke-opacity='0.82' stroke-width='1.3'/%3E%3Ccircle cx='48' cy='10' r='2.6' fill='%23fde68a'/%3E%3Cpath d='M130,3 L131.6,7.5 L136,9 L131.6,10.5 L130,15 L128.4,10.5 L124,9 L128.4,7.5 Z' fill='%23f5c542'/%3E%3Ccircle cx='206' cy='10' r='2.4' fill='%23fef08a'/%3E%3C/svg%3E");
+  --wm-auth-top-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 14'%3E%3Cpath d='M0,10 Q60,2 120,8 T240,10' fill='none' stroke='%23eab338' stroke-width='1.5'/%3E%3Cpath d='M48,3 L49.4,6.4 L53,7.5 L49.4,8.6 L48,12 L46.6,8.6 L43,7.5 L46.6,6.4 Z' fill='%23eab338'/%3E%3Cpath d='M120,1 L121.6,5 L125.5,6.5 L121.6,8 L120,12 L118.4,8 L114.5,6.5 L118.4,5 Z' fill='%23d99b26'/%3E%3Ccircle cx='186' cy='7' r='2.4' fill='%23eab338'/%3E%3C/svg%3E");
+  --wm-pos-cap-bg: linear-gradient(180deg, rgba(234, 179, 56, 0.58) 0%, rgba(253, 230, 138, 0.16) 60%, rgba(255, 255, 255, 0) 100%);
+  --wm-card-top-tint: linear-gradient(180deg, rgba(253, 230, 138, 0.52) 0%, rgba(255, 255, 255, 0) 100%);
+}
+
+html[data-season="tahun-baru"] .sidebar-nav-item.active {
+  color: #0f1d3a;
+  font-weight: var(--weight-bold);
+  box-shadow: inset 3px 0 0 #ffffff, 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+html[data-season="tahun-baru"] .auth-wrapper {
+  background: linear-gradient(135deg, hsl(150, 58%, 13%) 0%, hsl(156, 52%, 19%) 58%, hsl(220, 48%, 18%) 100%);
+}
+
+html[data-season="tahun-baru"] .lp-announcement__badge {
+  background: hsl(42, 88%, 54%);
+  color: #0f1d3a;
+}
+
+html[data-season="tahun-baru"] .wiramart-pwa-root {
+  background-color: hsl(150, 18%, 92%);
+}
+
+/* 3. IMLEK (H-5..H+2): Base Hijau UNPERBA + Ornamen Mei Hwa, Lampion & Aksen Velvet-Emas */
+html[data-season="imlek"] {
+  --color-primary-h: 148;
+  --color-primary-s: 58%;
+  --color-primary-l: 27%;
+  --color-primary-surface: hsl(148, 38%, 93%);
+  --color-secondary:       hsl(354, 70%, 44%);
+  --color-secondary-hover: hsl(354, 70%, 36%);
+  --color-accent:          hsl(43, 88%, 54%);
+  --color-accent-light:    hsl(43, 92%, 94%);
+  --color-accent-text:     hsl(355, 76%, 16%);
+  --color-bg:              hsl(38, 34%, 97%);
+  --color-sidebar-bg:      hsl(148, 56%, 15%);
+  --color-sidebar-hover:   hsl(148, 50%, 21%);
+  --color-sidebar-active:  hsl(354, 70%, 42%);
+  --color-sidebar-text:    hsl(40, 52%, 93%);
+  --color-sidebar-muted:   hsl(148, 22%, 66%);
+  --color-sidebar-border:  hsl(148, 44%, 21%);
+
+  --pwa-primary:           hsl(148, 58%, 27%);
+  --pwa-primary-hover:     hsl(148, 62%, 20%);
+  --pwa-primary-text:      hsl(148, 60%, 23%);
+  --pwa-primary-light:     hsl(148, 38%, 93%);
+  --pwa-primary-subtle:    hsl(38, 34%, 97%);
+  --pwa-accent:            hsl(43, 88%, 54%);
+  --pwa-accent-light:      hsl(43, 92%, 94%);
+  --pwa-accent-text:       hsl(355, 76%, 16%);
+  --pwa-bg:                hsl(38, 34%, 97%);
+  --pwa-border:            hsl(148, 18%, 86%);
+
+  --wm-charm-img: url('/seasonal/imlek-charm.webp');
+  --wm-companion-img: url('/seasonal/imlek-mascot.webp');
+  --wm-sidebar-top-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 18'%3E%3Cpath d='M0,4 C55,10 110,3 170,9 C210,12 238,5 260,6' fill='none' stroke='%23f5c542' stroke-opacity='0.75' stroke-width='1.2'/%3E%3Cg transform='translate(44,8)'%3E%3Ccircle cx='0' cy='-2.6' r='2.3' fill='%23fbcfe8'/%3E%3Ccircle cx='2.5' cy='-0.8' r='2.3' fill='%23f9a8d4'/%3E%3Ccircle cx='1.5' cy='2.1' r='2.3' fill='%23fbcfe8'/%3E%3Ccircle cx='-1.5' cy='2.1' r='2.3' fill='%23f9a8d4'/%3E%3Ccircle cx='-2.5' cy='-0.8' r='2.3' fill='%23fbcfe8'/%3E%3Ccircle cx='0' cy='0' r='1.3' fill='%23fbbf24'/%3E%3C/g%3E%3Cg transform='translate(148,9) scale(0.85)'%3E%3Ccircle cx='0' cy='-2.6' r='2.3' fill='%23fbcfe8'/%3E%3Ccircle cx='2.5' cy='-0.8' r='2.3' fill='%23f9a8d4'/%3E%3Ccircle cx='1.5' cy='2.1' r='2.3' fill='%23fbcfe8'/%3E%3Ccircle cx='-1.5' cy='2.1' r='2.3' fill='%23f9a8d4'/%3E%3Ccircle cx='-2.5' cy='-0.8' r='2.3' fill='%23fbcfe8'/%3E%3Ccircle cx='0' cy='0' r='1.3' fill='%23fbbf24'/%3E%3C/g%3E%3C/svg%3E");
+  --wm-auth-top-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 16'%3E%3Cpath d='M0,10 C60,4 120,11 180,5 C208,3 226,7 240,9' fill='none' stroke='%23d97706' stroke-opacity='0.75' stroke-width='1.4'/%3E%3Cg transform='translate(54,8)'%3E%3Ccircle cx='0' cy='-2.6' r='2.4' fill='%23f9a8d4'/%3E%3Ccircle cx='2.6' cy='-0.8' r='2.4' fill='%23fbcfe8'/%3E%3Ccircle cx='1.6' cy='2.2' r='2.4' fill='%23f9a8d4'/%3E%3Ccircle cx='-1.6' cy='2.2' r='2.4' fill='%23fbcfe8'/%3E%3Ccircle cx='-2.6' cy='-0.8' r='2.4' fill='%23f9a8d4'/%3E%3Ccircle cx='0' cy='0' r='1.3' fill='%23f59e0b'/%3E%3C/g%3E%3Cg transform='translate(148,7) scale(0.9)'%3E%3Ccircle cx='0' cy='-2.6' r='2.4' fill='%23f9a8d4'/%3E%3Ccircle cx='2.6' cy='-0.8' r='2.4' fill='%23fbcfe8'/%3E%3Ccircle cx='1.6' cy='2.2' r='2.4' fill='%23f9a8d4'/%3E%3Ccircle cx='-1.6' cy='2.2' r='2.4' fill='%23fbcfe8'/%3E%3Ccircle cx='-2.6' cy='-0.8' r='2.4' fill='%23f9a8d4'/%3E%3Ccircle cx='0' cy='0' r='1.3' fill='%23f59e0b'/%3E%3C/g%3E%3C/svg%3E");
+  --wm-pos-cap-bg: linear-gradient(180deg, rgba(249, 168, 212, 0.58) 0%, rgba(245, 197, 66, 0.25) 60%, rgba(255, 255, 255, 0) 100%);
+  --wm-card-top-tint: linear-gradient(180deg, rgba(252, 231, 243, 0.72) 0%, rgba(255, 255, 255, 0) 100%);
+}
+
+html[data-season="imlek"] .sidebar-nav-item.active {
+  color: #ffffff;
+  font-weight: var(--weight-semibold);
+  box-shadow: inset 3px 0 0 #f5c542, 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+
+html[data-season="imlek"] .auth-wrapper {
+  background: linear-gradient(135deg, hsl(148, 58%, 13%) 0%, hsl(148, 52%, 21%) 58%, hsl(354, 48%, 22%) 100%);
+}
+
+html[data-season="imlek"] .lp-announcement__badge {
+  background: hsl(354, 72%, 44%);
+  color: #ffffff;
+}
+
+html[data-season="imlek"] .wiramart-pwa-root {
+  background-color: hsl(148, 16%, 92%);
+}
+
+/* 4. RAMADAN & IDULFITRI (1 Ramadan – H+7 Syawal): Tropika Emerald, Rice Cream & Matte Gold */
+html[data-season="ramadan"] {
+  --color-primary-h: 168;
+  --color-primary-s: 71%;
+  --color-primary-l: 20%;
+  --color-primary-surface: hsl(168, 40%, 93%);
+  --color-secondary:       hsl(40, 74%, 52%);
+  --color-secondary-hover: hsl(40, 74%, 43%);
+  --color-accent:          hsl(40, 82%, 52%);
+  --color-accent-light:    hsl(42, 86%, 94%);
+  --color-accent-text:     hsl(169, 68%, 11%);
+  --color-bg:              hsl(40, 46%, 97%);
+  --color-sidebar-bg:      hsl(169, 69%, 14%);
+  --color-sidebar-hover:   hsl(169, 60%, 20%);
+  --color-sidebar-active:  hsl(40, 74%, 52%);
+  --color-sidebar-text:    hsl(42, 54%, 92%);
+  --color-sidebar-muted:   hsl(168, 24%, 64%);
+  --color-sidebar-border:  hsl(169, 50%, 21%);
+
+  --pwa-primary:           hsl(168, 71%, 20%);
+  --pwa-primary-hover:     hsl(169, 72%, 14%);
+  --pwa-primary-text:      hsl(168, 68%, 18%);
+  --pwa-primary-light:     hsl(168, 40%, 93%);
+  --pwa-primary-subtle:    hsl(40, 46%, 97%);
+  --pwa-accent:            hsl(40, 82%, 52%);
+  --pwa-accent-light:      hsl(42, 86%, 94%);
+  --pwa-accent-text:       hsl(169, 68%, 11%);
+  --pwa-bg:                hsl(40, 46%, 97%);
+  --pwa-border:            hsl(168, 20%, 86%);
+
+  --wm-charm-img: url('/seasonal/ramadan-charm.webp');
+  --wm-companion-img: url('/seasonal/ramadan-companion.webp');
+  --wm-sidebar-top-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 16'%3E%3Cpath d='M0,0 L260,0 L260,5 Q247,12 234,5 Q221,12 208,5 Q195,12 182,5 Q169,12 156,5 Q143,12 130,5 Q117,12 104,5 Q91,12 78,5 Q65,12 52,5 Q39,12 26,5 Q13,12 0,5 Z' fill='%23e2a93b' fill-opacity='0.28'/%3E%3Cpath d='M0,5 Q13,12 26,5 Q39,12 52,5 Q65,12 78,5 Q91,12 104,5 Q117,12 130,5 Q143,12 156,5 Q169,12 182,5 Q195,12 208,5 Q221,12 234,5 Q247,12 260,5' fill='none' stroke='%23e2a93b' stroke-opacity='0.8' stroke-width='1.1'/%3E%3C/svg%3E");
+  --wm-auth-top-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 14'%3E%3Cpath d='M0,8 Q15,2 30,8 Q45,2 60,8 Q75,2 90,8 Q105,2 120,8 Q135,2 150,8 Q165,2 180,8 Q195,2 210,8 Q225,2 240,8' fill='none' stroke='%23d4952a' stroke-width='1.35'/%3E%3C/svg%3E");
+  --wm-pos-cap-bg: linear-gradient(180deg, rgba(226, 169, 59, 0.56) 0%, rgba(253, 230, 138, 0.16) 65%, rgba(255, 255, 255, 0) 100%);
+  --wm-card-top-tint: linear-gradient(180deg, rgba(254, 243, 199, 0.72) 0%, rgba(255, 255, 255, 0) 100%);
+}
+
+html[data-season="ramadan"] .sidebar-nav-item.active {
+  color: #072721;
+  font-weight: var(--weight-bold);
+  box-shadow: inset 3px 0 0 #fef3c7, 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+html[data-season="ramadan"] .auth-wrapper {
+  background: linear-gradient(135deg, hsl(169, 72%, 11%) 0%, hsl(168, 66%, 19%) 58%, hsl(174, 54%, 15%) 100%);
+}
+
+html[data-season="ramadan"] .lp-hero__overlay,
+html[data-season="ramadan"] .lp-cta__overlay {
+  background: linear-gradient(to bottom, hsla(169, 72%, 9%, 0.62) 0%, hsla(168, 64%, 11%, 0.75) 48%, hsla(169, 66%, 7%, 0.92) 100%);
+}
+
+html[data-season="ramadan"] .lp-announcement__badge {
+  background: hsl(40, 82%, 52%);
+  color: #072721;
+}
+
+html[data-season="ramadan"] .wiramart-pwa-root {
+  background-color: hsl(40, 28%, 92%);
+}
+
+/* 5. 17 AGUSTUS (1 Agt – 20 Agt): Base Hijau UNPERBA + Ornamen Pita Merah Putih & Balon */
+html[data-season="agustus"] {
+  --color-primary-h: 146;
+  --color-primary-s: 58%;
+  --color-primary-l: 27%;
+  --color-primary-surface: hsl(146, 38%, 93%);
+  --color-secondary:       hsl(355, 72%, 44%);
+  --color-secondary-hover: hsl(355, 72%, 36%);
+  --color-accent:          hsl(43, 90%, 50%);
+  --color-accent-light:    hsl(43, 92%, 94%);
+  --color-accent-text:     hsl(24, 78%, 16%);
+  --color-bg:              hsl(0, 0%, 98%);
+  --color-sidebar-bg:      hsl(146, 56%, 15%);
+  --color-sidebar-hover:   hsl(146, 50%, 21%);
+  --color-sidebar-active:  hsl(355, 72%, 43%);
+  --color-sidebar-text:    hsl(0, 20%, 94%);
+  --color-sidebar-muted:   hsl(146, 22%, 66%);
+  --color-sidebar-border:  hsl(146, 44%, 21%);
+
+  --pwa-primary:           hsl(146, 58%, 27%);
+  --pwa-primary-hover:     hsl(146, 62%, 20%);
+  --pwa-primary-text:      hsl(146, 60%, 23%);
+  --pwa-primary-light:     hsl(146, 38%, 93%);
+  --pwa-primary-subtle:    hsl(0, 0%, 98%);
+  --pwa-accent:            hsl(43, 90%, 50%);
+  --pwa-accent-light:      hsl(43, 92%, 94%);
+  --pwa-accent-text:       hsl(24, 78%, 16%);
+  --pwa-bg:                hsl(0, 0%, 98%);
+  --pwa-border:            hsl(146, 18%, 86%);
+
+  --wm-charm-img: url('/seasonal/agustus-charm.webp');
+  --wm-companion-img: url('/seasonal/agustus-companion.webp');
+  --wm-sidebar-top-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 16'%3E%3Cpath d='M0,2 C45,10 90,0 130,6 C175,12 215,1 260,2 L260,7 C215,6 175,16 130,10 C90,4 45,14 0,7 Z' fill='%23dc2626'/%3E%3Cpath d='M0,7 C45,14 90,4 130,10 C175,16 215,6 260,7 L260,11.5 C215,10.5 175,19 130,14 C90,8 45,18 0,11.5 Z' fill='%23ffffff' fill-opacity='0.95'/%3E%3C/svg%3E");
+  --wm-auth-top-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 14'%3E%3Cpath d='M0,4 C42,10 84,0 120,6 C162,12 198,1 240,4 L240,8.5 C198,6 162,15 120,10 C84,4 42,13 0,8.5 Z' fill='%23dc2626'/%3E%3Cpath d='M0,8.5 C42,13 84,4 120,10 C162,15 198,6 240,8.5 L240,12 C198,9.5 162,17 120,13 C84,7.5 42,16 0,12 Z' fill='%23ffffff' stroke='%23e2e8f0' stroke-width='0.5'/%3E%3C/svg%3E");
+  --wm-pos-cap-bg: linear-gradient(180deg, rgba(220, 38, 38, 0.88) 0%, rgba(255, 255, 255, 0.9) 55%, rgba(255, 255, 255, 0) 100%);
+  --wm-card-top-tint: linear-gradient(180deg, rgba(254, 226, 226, 0.58) 0%, rgba(255, 255, 255, 0) 100%);
+}
+
+html[data-season="agustus"] .sidebar-nav-item.active {
+  color: #ffffff;
+  font-weight: var(--weight-semibold);
+  box-shadow: inset 3px 0 0 #ffffff, 0 2px 10px rgba(0, 0, 0, 0.16);
+}
+
+html[data-season="agustus"] .auth-wrapper {
+  background: linear-gradient(135deg, hsl(146, 58%, 13%) 0%, hsl(146, 52%, 21%) 60%, hsl(355, 48%, 22%) 100%);
+}
+
+html[data-season="agustus"] .lp-announcement__badge {
+  background: hsl(355, 74%, 44%);
+  color: #ffffff;
+}
+
+html[data-season="agustus"] .wiramart-pwa-root {
+  background-color: hsl(146, 16%, 92%);
+}
+
+/* Pertahankan identitas warna & tipografi Hero UNPERBA tetap natural di semua 5 musim */
+html[data-season] .lp-hero__cta-order {
+  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-hover));
+}
+
+/* Integrated Seasonal Top Banner — Pure CSS Responsive (Zero CLS) */
+.wm-seasonal-banner {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  z-index: 48;
+  color: #ffffff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.wm-seasonal-banner__art {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+  z-index: 1;
+  display: block;
+}
+
+.wm-seasonal-banner__inner {
+  position: relative;
+  z-index: 2;
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 24px 14px 8px;
+}
+
+.wm-seasonal-banner--compact .wm-seasonal-banner__inner {
+  padding: 18px 14px 6px;
+}
+
+.wm-seasonal-banner__copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wm-seasonal-banner__pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wm-seasonal-banner__text {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.95);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wm-seasonal-banner__text--mobile {
+  display: none;
+}
+
+.wm-seasonal-banner__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.wm-seasonal-banner__mascots {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.wm-seasonal-banner__mascot {
+  display: block;
+  width: auto;
+  height: 46px;
+  margin-top: -6px;
+  margin-bottom: -6px;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.32));
+  pointer-events: none;
+}
+
+.wm-seasonal-banner--compact .wm-seasonal-banner__mascot {
+  height: 30px;
+  margin-top: -3px;
+  margin-bottom: -4px;
+}
+
+.wm-seasonal-banner__close {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(0, 0, 0, 0.22);
+  color: #ffffff;
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1), transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.wm-seasonal-banner__close:hover {
+  background: rgba(0, 0, 0, 0.44);
+}
+
+.wm-seasonal-banner__close:active {
+  transform: scale(0.94);
+}
+
+.wm-seasonal-banner__close:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+/* Desktop Corner Mascots — Pure CSS >= 1280px (Zero JS Layout Jump) */
+.wm-seasonal-corner {
+  display: none;
+  position: fixed;
+  bottom: 14px;
+  pointer-events: none;
+  z-index: 42;
+  filter: drop-shadow(0 8px 18px rgba(15, 23, 42, 0.24));
+}
+
+.wm-seasonal-corner--left {
+  left: 16px;
+  width: 116px;
+}
+
+.wm-seasonal-corner--right {
+  right: 18px;
+  width: 98px;
+  animation-delay: 1.2s;
+}
+
+.wm-seasonal-corner__img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+@media (min-width: 1280px) {
+  .wm-seasonal-corner {
+    display: block;
+  }
+  .wm-seasonal-banner--festive .wm-seasonal-banner__mascots {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .wm-seasonal-banner__inner {
+    padding: 22px 12px 7px;
+    gap: 8px;
+  }
+  .wm-seasonal-banner--compact .wm-seasonal-banner__inner {
+    padding: 18px 12px 6px;
+  }
+  .wm-seasonal-banner__copy {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .wm-seasonal-banner__pill {
+    font-size: 10px;
+    padding: 1px 8px;
+  }
+  .wm-seasonal-banner__text--desktop {
+    display: none;
+  }
+  .wm-seasonal-banner__text--mobile {
+    display: inline;
+    font-size: 12px;
+    max-width: 168px;
+  }
+  .wm-seasonal-banner__mascot {
+    height: 38px;
+  }
+  .wm-seasonal-banner--compact .wm-seasonal-banner__mascot {
+    height: 28px;
+  }
+}
+
+/* Tombol Pemulihan Tema — Aman di Atas Bottom Dock Mobile & Tidak Blokir Bayar POS */
+.wm-seasonal-restore {
+  position: fixed;
+  right: 12px;
+  bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+  z-index: 210;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-strong);
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--color-text);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.wm-seasonal-restore:hover {
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+
+.wm-seasonal-restore:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+@media (min-width: 1024px) {
+  .wm-seasonal-restore {
+    left: 14px;
+    right: auto;
+    bottom: 14px;
+  }
+}
+
+.wm-seasonal-restore--pos {
+  left: 12px;
+  right: auto;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 800px) {
+  .wm-seasonal-restore--pos {
+    left: auto;
+    right: 374px;
+    bottom: 12px;
+  }
+}
+
+/* ==========================================================
+   UNIFIED 5-SEASON TACTILE SURFACE ACCENTS (Zero Overlap)
+   Berlaku otomatis untuk Natal, Tahun Baru, Imlek, Ramadan, & 17 Agustus.
+   ========================================================== */
+
+/* 1. Sidebar Manager & Admin Shift — Atap Hiasan + Gantungan Pojok Atas (Aman dari Teks & Tombol X) */
+html[data-season] .sidebar-logo {
+  position: relative;
+  padding-top: calc(var(--space-6) + 8px);
+  padding-right: 78px;
+}
+
+html[data-season] .sidebar-logo::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 18px;
+  pointer-events: none;
+  background-repeat: repeat-x;
+  background-size: 260px 18px;
+  background-image: var(--wm-sidebar-top-svg);
+}
+
+html[data-season] .sidebar-logo::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 44px;
+  width: 28px;
+  height: 40px;
+  pointer-events: none;
+  background-image: var(--wm-charm-img);
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center top;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.34));
+}
+
+@media (min-width: 1024px) {
+  html[data-season] .sidebar-logo {
+    padding-right: 52px;
+  }
+  html[data-season] .sidebar-logo::after {
+    right: 10px;
+    width: 34px;
+    height: 48px;
+  }
+}
+
+/* 2. Sidebar Footer — Maskot Duduk Rapi DI DALAM Ruang Atas Footer (0 Timpa Menu Terakhir!) */
+html[data-season] .sidebar-footer {
+  position: relative;
+  padding-top: 74px;
+}
+
+html[data-season] .sidebar-footer::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  width: 64px;
+  height: 64px;
+  pointer-events: none;
+  z-index: 1;
+  background-image: var(--wm-companion-img);
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center bottom;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.32));
+}
+
+/* 3. POS Kasir Topbar & Menu Fitur Drawer (z-index aman di belakang teks & tombol) */
+html[data-season] .pos-topbar {
+  position: relative;
+}
+
+html[data-season] .pos-topbar > * {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-season] .pos-topbar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 7px;
+  pointer-events: none;
+  z-index: 0;
+  background: var(--wm-pos-cap-bg);
+}
+
+html[data-season] .pos-drawer-profile {
+  position: relative;
+  padding-right: 88px;
+}
+
+html[data-season] .pos-drawer-close-btn {
+  position: relative;
+  z-index: 2;
+}
+
+html[data-season] .pos-drawer-profile::after {
+  content: '';
+  position: absolute;
+  right: 44px;
+  bottom: 6px;
+  width: 46px;
+  height: 52px;
+  pointer-events: none;
+  z-index: 1;
+  background-image: var(--wm-companion-img);
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center bottom;
+  filter: drop-shadow(0 3px 8px rgba(15, 23, 42, 0.2));
+}
+
+/* 4. Kartu Presensi / Login (.auth-card) — Atap Hiasan + Ornamen Gantung Kanan Atas */
+html[data-season] .auth-card {
+  position: relative;
+  overflow: visible;
+}
+
+html[data-season] .auth-card::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 14px;
+  right: 14px;
+  height: 16px;
+  pointer-events: none;
+  background-repeat: repeat-x;
+  background-size: 240px 16px;
+  background-image: var(--wm-auth-top-svg);
+}
+
+html[data-season] .auth-card::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 12px;
+  width: 36px;
+  height: 50px;
+  pointer-events: none;
+  background-image: var(--wm-charm-img);
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center top;
+  filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.24));
+}
+
+/* 5. Kartu Landing Page & Header Katalog /order — Aksen Tepi Halus */
+html[data-season] .pwa-header {
+  border-bottom-color: var(--pwa-border);
+}
+
+html[data-season] .lp-feature-card,
+html[data-season] .lp-division-card {
+  position: relative;
+}
+
+html[data-season] .lp-feature-card::before,
+html[data-season] .lp-division-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 8px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--wm-card-top-tint);
+}
+
+/* Animasi Ringan Opacity Murni (Nol Repaint Filter Berat) */
+@keyframes wmBulbTwinkle {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes wmMascotFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+.wm-seasonal-bulb {
+  animation: wmBulbTwinkle 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.wm-seasonal-mascot {
+  animation: wmMascotFloat 4.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wm-seasonal-bulb,
+  .wm-seasonal-mascot {
+    animation: none !important;
+  }
+}
+
+/* Print-Safe Total — Struk & Laporan Cetak Bersih Tanpa Dekorasi Musiman */
+@media print {
+  .wm-seasonal-layer,
+  html[data-season] .sidebar-logo::before,
+  html[data-season] .sidebar-logo::after,
+  html[data-season] .sidebar-footer::before,
+  html[data-season] .pos-topbar::before,
+  html[data-season] .pos-drawer-profile::after,
+  html[data-season] .auth-card::before,
+  html[data-season] .auth-card::after,
+  html[data-season] .lp-feature-card::before,
+  html[data-season] .lp-division-card::before {
+    display: none !important;
+  }
+
+  html[data-season] {
+    --color-bg: #ffffff;
+    --color-primary: #111827;
+  }
+}
+
 
 
 
