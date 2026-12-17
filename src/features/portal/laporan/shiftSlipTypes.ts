@@ -104,6 +104,7 @@ export type PerShiftData = {
     omzet: number;
     labaKotor: number;
     biayaOperasional?: number;
+    biayaAtkToko?: number;
     labaOperasionalBersih?: number;
     poolGaji: number;
     tunjanganKetua?: number;
@@ -213,9 +214,10 @@ const CASH_CATEGORY_LABELS: Record<string, string> = {
   SETOR_OWNER: 'Diambil Bu Dyah',
   BELANJA_STOK: 'Bayar Supplier',
   OPERASIONAL: 'Operasional',
+  BIAYA_ATK: 'Biaya ATK / Kebutuhan Toko',
   UANG_TIP: 'Uang Tip',
   TUKAR_RECEH: 'Tukar Receh',
-  TAMBAH_MODAL: 'Tambah Modal',
+  TAMBAH_MODAL: 'Tambah Modal / Tukar Receh',
   LAINNYA: 'Lainnya',
 };
 

@@ -46,6 +46,7 @@ export type DailyRowUi = {
   alokasiGajiKaryawan: number;
   omzetTanpaHpp: number;
   biayaOperasional: number;
+  biayaAtkToko?: number;
   labaBersih: number;
 };
 

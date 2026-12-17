@@ -24,8 +24,17 @@
 // =============================================================
 
 import { and, eq, gte, lt, lte, isNull, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { db } from '@/lib/db/client';
-import { transactions, transactionItems, operatingExpenses, transactionPayments } from '@/lib/db/schema';
+import {
+  transactions,
+  transactionItems,
+  operatingExpenses,
+  transactionPayments,
+  shiftCashMovements,
+  shifts,
+  employees,
+} from '@/lib/db/schema';
 import type { ExpenseCategory } from '@/lib/db/schema';
 
 // ─────────────────────────────────────────────────────────────
@@ -262,7 +271,9 @@ export type FinancialSummary = {
   labaLengkap: boolean;
   biayaOperasional: number;
   biayaPerKategori: ExpenseByCategory[];
-  /** Laba Bersih Hak Toko = Laba Kotor − Alokasi Gaji Karyawan − Biaya Operasional */
+  /** Biaya ATK / Kebutuhan Toko dari Kas Laci shift (100% beban laba toko, 0% potong bagi hasil 50:50) */
+  biayaAtkToko: number;
+  /** Laba Bersih Hak Toko = Laba Kotor − Alokasi Gaji Karyawan − Biaya Operasional − Biaya ATK Toko */
   labaBersih: number;
 };
 
@@ -278,6 +289,7 @@ export type DailyRow = {
   alokasiGajiKaryawan: number;
   omzetTanpaHpp: number;
   biayaOperasional: number;
+  biayaAtkToko: number;
   labaBersih: number;
 };
 
@@ -296,6 +308,7 @@ export type MonthlyBreakdownRow = {
   alokasiGajiKaryawan: number;
   omzetTanpaHpp: number;
   biayaOperasional: number;
+  biayaAtkToko: number;
   labaBersih: number;
 };
 
@@ -331,6 +344,7 @@ export function summarizeDailyByMonth(daily: readonly DailyRow[]): MonthlyBreakd
         alokasiGajiKaryawan: 0,
         omzetTanpaHpp: 0,
         biayaOperasional: 0,
+        biayaAtkToko: 0,
         labaBersih: 0,
       };
       bucket.set(monthKey, row);
@@ -347,6 +361,7 @@ export function summarizeDailyByMonth(daily: readonly DailyRow[]): MonthlyBreakd
     row.alokasiGajiKaryawan = money(row.alokasiGajiKaryawan + d.alokasiGajiKaryawan);
     row.omzetTanpaHpp = money(row.omzetTanpaHpp + d.omzetTanpaHpp);
     row.biayaOperasional = money(row.biayaOperasional + d.biayaOperasional);
+    row.biayaAtkToko = money(row.biayaAtkToko + d.biayaAtkToko);
     row.labaBersih = money(row.labaBersih + d.labaBersih);
   }
 
@@ -520,6 +535,7 @@ function firstDayOfNextMonth(dateStr: string): string {
 // Query
 // ─────────────────────────────────────────────────────────────
 const WIB_DAY_TX = sql<string>`to_char(${transactions.createdAt} AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD')`;
+const WIB_DAY_CASH_MV = sql<string>`to_char(${shiftCashMovements.createdAt} AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD')`;
 
 const COMPLETED = sql`${transactions.status} = 'COMPLETED'`;
 const HAS_HPP   = sql`${transactionItems.costPriceSnapshot} > 0`;
@@ -643,6 +659,35 @@ export async function getFinancialReport(range: ReportRange): Promise<FinancialR
     .where(expenseWhere)
     .groupBy(operatingExpenses.expenseDate);
 
+  // 4c) Biaya ATK / Kebutuhan Toko dari Kas Laci shift (100% beban laba toko, 0% potong bagi hasil 50:50)
+  // Kecualikan akun uji/dev/non-operasional baik pada pemilik shift maupun pencatat kas gerak.
+  const shiftOwner = alias(employees, 'shift_owner');
+  const movementActor = alias(employees, 'movement_actor');
+  const biayaAtkDaily = await db
+    .select({
+      day:   WIB_DAY_CASH_MV,
+      total: sql<string>`COALESCE(SUM(${shiftCashMovements.amount}), 0)`,
+    })
+    .from(shiftCashMovements)
+    .innerJoin(shifts, eq(shiftCashMovements.shiftId, shifts.id))
+    .innerJoin(shiftOwner, eq(shifts.employeeId, shiftOwner.id))
+    .innerJoin(movementActor, eq(shiftCashMovements.employeeId, movementActor.id))
+    .where(
+      and(
+        eq(shiftCashMovements.movementType, 'CASH_OUT'),
+        eq(shiftCashMovements.category, 'BIAYA_ATK'),
+        gte(shiftCashMovements.createdAt, range.start),
+        lt(shiftCashMovements.createdAt, range.endExclusive),
+        sql`LOWER(${shiftOwner.fullName}) NOT LIKE '%testing%'`,
+        sql`LOWER(${shiftOwner.fullName}) NOT LIKE '%dede%'`,
+        sql`TRIM(${shiftOwner.nim}) NOT IN ('02405013', '02405021', '02405015', '02405016', '02405050', '00000000')`,
+        sql`LOWER(${movementActor.fullName}) NOT LIKE '%testing%'`,
+        sql`LOWER(${movementActor.fullName}) NOT LIKE '%dede%'`,
+        sql`TRIM(${movementActor.nim}) NOT IN ('02405013', '02405021', '02405015', '02405016', '02405050', '00000000')`,
+      ),
+    )
+    .groupBy(WIB_DAY_CASH_MV);
+
   // 5) Hari operasional pada BULAN PENUH yang disentuh rentang.
   //    Dipakai membagi biaya paten 50rb/bulan secara rata ke hari operasional,
   //    sehingga rentang apa pun (harian/mingguan/bulanan/semester/bebas) konsisten.
@@ -693,8 +738,9 @@ export async function getFinancialReport(range: ReportRange): Promise<FinancialR
     .map(([category, total]) => ({ category, total: money(total) }))
     .sort((a, b) => b.total - a.total);
 
-  const biayaDb = expenseByCat.reduce((s, r) => s + num(r.total), 0);
-  const biaya   = money(biayaDb + patenTotal);
+  const biayaDb      = expenseByCat.reduce((s, r) => s + num(r.total), 0);
+  const biaya        = money(biayaDb + patenTotal);
+  const biayaAtkToko = money(biayaAtkDaily.reduce((s, r) => s + num(r.total), 0));
 
   const omzet      = money(num(tx?.omzet));
   const hpp        = money(num(it?.hppVerified));
@@ -702,9 +748,10 @@ export async function getFinancialReport(range: ReportRange): Promise<FinancialR
   const salesNoHpp = money(num(it?.salesNoHpp));
 
   // Sistem Paten Wiramart (agregat periode, SATU-SATUNYA sumber pool):
+  // biayaAtkToko hanya memotong labaBersih toko (100% beban Wiramart, 0% potong bagi hasil 50:50 mahasiswa).
   const labaOperasionalBersih = Math.max(0, labaKotor - biaya);
   const alokasiGajiKaryawan   = Math.round((labaOperasionalBersih * PERSEN_BAGI_HASIL) / 100);
-  const labaBersih            = money(labaKotor - alokasiGajiKaryawan - biaya);
+  const labaBersih            = money(labaKotor - alokasiGajiKaryawan - biaya - biayaAtkToko);
 
   // Gabungkan rincian split payment (transaction_payments) + transaksi legacy tanpa baris payment
   const omzetCash = money(num(paySummary?.omzetCash) + num(tx?.legacyCash));
@@ -728,6 +775,7 @@ export async function getFinancialReport(range: ReportRange): Promise<FinancialR
     labaLengkap:   salesNoHpp === 0,
     biayaOperasional: biaya,
     biayaPerKategori,
+    biayaAtkToko,
     labaBersih,
   };
 
@@ -738,7 +786,8 @@ export async function getFinancialReport(range: ReportRange): Promise<FinancialR
     if (!r) {
       r = {
         date, txCount: 0, voidCount: 0, omzet: 0, omzetCash: 0, omzetQris: 0,
-        hppTerjual: 0, labaKotor: 0, alokasiGajiKaryawan: 0, omzetTanpaHpp: 0, biayaOperasional: 0, labaBersih: 0,
+        hppTerjual: 0, labaKotor: 0, alokasiGajiKaryawan: 0, omzetTanpaHpp: 0,
+        biayaOperasional: 0, biayaAtkToko: 0, labaBersih: 0,
       };
       days.set(date, r);
     }
@@ -770,6 +819,10 @@ export async function getFinancialReport(range: ReportRange): Promise<FinancialR
     const r = row(day);
     r.biayaOperasional = money(r.biayaOperasional + share);
   }
+  for (const a of biayaAtkDaily) {
+    const r = row(a.day);
+    r.biayaAtkToko = money(r.biayaAtkToko + num(a.total));
+  }
 
   // Pool periode dibagi ke hari secara proporsional laba operasional hari itu.
   const sorted = [...days.values()]
@@ -780,7 +833,11 @@ export async function getFinancialReport(range: ReportRange): Promise<FinancialR
   );
   const daily: DailyRow[] = sorted.map((r, i) => {
     const gaji = poolHarian[i] ?? 0;
-    return { ...r, alokasiGajiKaryawan: gaji, labaBersih: money(r.labaKotor - gaji - r.biayaOperasional) };
+    return {
+      ...r,
+      alokasiGajiKaryawan: gaji,
+      labaBersih: money(r.labaKotor - gaji - r.biayaOperasional - r.biayaAtkToko),
+    };
   });
 
   // ── Invarian & Konsistensi Matematis ─────────────────────
@@ -792,6 +849,7 @@ export async function getFinancialReport(range: ReportRange): Promise<FinancialR
     dailyMatchesSummary:
       approx(sum((r) => r.omzet), summary.omzet) &&
       approx(sum((r) => r.biayaOperasional), summary.biayaOperasional) &&
+      approx(sum((r) => r.biayaAtkToko), summary.biayaAtkToko) &&
       approx(sum((r) => r.alokasiGajiKaryawan), summary.alokasiGajiKaryawan) &&
       approx(sum((r) => r.labaBersih), summary.labaBersih),
   };

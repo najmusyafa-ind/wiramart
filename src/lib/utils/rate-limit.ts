@@ -275,3 +275,12 @@ export const buyerUploadLimiter = createRateLimiter(
   3,
   60 * 60 * 1000, // 1 jam
 );
+
+/**
+ * Pengajuan izin mandiri di Kiosk Presensi: 15 percobaan / 30 menit / per employee & per IP
+ */
+export const selfIzinLimiter = createRateLimiter(
+  'presensi:izin',
+  15,
+  30 * 60 * 1000, // 30 menit
+);

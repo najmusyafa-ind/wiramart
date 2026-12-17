@@ -275,6 +275,7 @@ export async function GET(req: NextRequest) {
         unitTanpaHpp:        s.unitTanpaHpp,
         labaLengkap:         s.labaLengkap,
         biayaOperasional:    s.biayaOperasional,
+        biayaAtkToko:        s.biayaAtkToko,
         labaBersih:          s.labaBersih,
         biayaPerKategori:    s.biayaPerKategori,
       },

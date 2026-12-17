@@ -1228,6 +1228,7 @@ export default function RekapShift({
           omzet: Math.round(toSafeExcelNum(gt.omzet)),
           labaKotor: gtLabaKotor,
           biayaOperasional: gtBiayaOp,
+          biayaAtkToko: Math.round(toSafeExcelNum(gt.biayaAtkToko ?? 0)),
           labaOperasionalBersih: Math.round(
             toSafeExcelNum(gt.labaOperasionalBersih ?? Math.max(0, gtLabaKotor - gtBiayaOp)),
           ),

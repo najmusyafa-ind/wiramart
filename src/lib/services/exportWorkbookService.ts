@@ -466,7 +466,18 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     { label: 'Laba Kotor (Gross Profit)', val: summary.labaKotor, isRp: true, pct: marginPct, note: summary.labaLengkap ? 'Laba lengkap 100%' : 'Sebagian item belum memiliki HPP', bold: true },
     { label: 'Total Biaya Operasional + Biaya Paten', val: summary.biayaOperasional, isRp: true, note: 'Biaya input harian + alokasi paten Rp 50.000/bulan aktif' },
     { label: `Alokasi Bagi Hasil Mahasiswa (${summary.persenBagiHasil}%)`, val: summary.alokasiGajiKaryawan, isRp: true, note: '50% dari max(0, Laba Kotor - Biaya Operasional)' },
-    { label: 'LABA BERSIH HAK TOKO (WIRAMART)', val: summary.labaBersih, isRp: true, note: 'Laba Kotor - Biaya Operasional - Alokasi Bagi Hasil', bold: true },
+    ...(summary.biayaAtkToko > 0
+      ? [{ label: 'Beban ATK / Kebutuhan Toko Kasir (100% Wiramart)', val: summary.biayaAtkToko, isRp: true, note: 'Kas keluar BIAYA_ATK shift — 100% beban laba toko, 0% potong bagi hasil 50:50' }]
+      : []),
+    {
+      label: 'LABA BERSIH HAK TOKO (WIRAMART)',
+      val: summary.labaBersih,
+      isRp: true,
+      note: summary.biayaAtkToko > 0
+        ? 'Laba Kotor - Biaya Operasional - Alokasi Bagi Hasil - Biaya ATK Kasir (100% Wiramart)'
+        : 'Laba Kotor - Biaya Operasional - Alokasi Bagi Hasil',
+      bold: true,
+    },
   ];
 
   for (const item of kpiRows) {
@@ -553,9 +564,9 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     wsTime,
     'REKAP PENJUALAN PER BULAN & HARIAN (WIB)',
     `Periode: ${range.label} | Komparasi Bulanan & Rincian Harian`,
-    13,
+    14,
   );
-  setWidths(wsTime, [18, 10, 10, 10, 18, 16, 16, 16, 16, 10, 16, 16, 18]);
+  setWidths(wsTime, [18, 10, 10, 10, 18, 16, 16, 16, 16, 10, 16, 16, 16, 18]);
 
   let tr = 4;
   setHeaderRow(
@@ -574,13 +585,14 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
       'Margin %',
       'Biaya + Paten (Rp)',
       'Bagi Hasil 50% (Rp)',
+      'Beban ATK Kasir (Rp)',
       'Laba Bersih Toko (Rp)',
     ],
   );
   tr += 1;
   const mFirst = tr;
   if (monthlyRows.length === 0) {
-    writeRowValues(wsTime, tr, ['Belum ada transaksi pada periode ini', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    writeRowValues(wsTime, tr, ['Belum ada transaksi pada periode ini', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     tr += 1;
   } else {
     for (const m of monthlyRows) {
@@ -597,6 +609,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
         m.marginPct,
         m.biayaOperasional,
         m.alokasiGajiKaryawan,
+        m.biayaAtkToko,
         m.labaBersih,
       ]);
       tr += 1;
@@ -607,11 +620,11 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     headerRowIdx: 4,
     firstDataRow: mFirst,
     lastDataRow: mLast,
-    colCount: 13,
+    colCount: 14,
     intCols: [2, 3, 4],
-    rupiahCols: [5, 6, 7, 8, 9, 11, 12, 13],
+    rupiahCols: [5, 6, 7, 8, 9, 11, 12, 13, 14],
     pctCols: [10],
-    sumCols: [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13],
+    sumCols: [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14],
     sumLabel: 'TOTAL BULANAN',
     freezeHeader: false,
   });
@@ -635,6 +648,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
       'Margin %',
       'Biaya + Paten (Rp)',
       'Bagi Hasil 50% (Rp)',
+      'Beban ATK Kasir (Rp)',
       'Laba Bersih Toko (Rp)',
     ],
     SERVER_EXCEL_COLOR.HEADER_SUB,
@@ -642,7 +656,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
   tr += 1;
   const dFirst = tr;
   if (report.daily.length === 0) {
-    writeRowValues(wsTime, tr, ['Tidak ada data harian', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    writeRowValues(wsTime, tr, ['Tidak ada data harian', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     tr += 1;
   } else {
     report.daily.forEach((d, idx) => {
@@ -660,6 +674,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
         mPct,
         d.biayaOperasional,
         d.alokasiGajiKaryawan,
+        d.biayaAtkToko,
         d.labaBersih,
       ]);
       tr += 1;
@@ -670,11 +685,11 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     headerRowIdx: dailyHeaderRow,
     firstDataRow: dFirst,
     lastDataRow: dLast,
-    colCount: 13,
+    colCount: 14,
     intCols: [2, 3, 4],
-    rupiahCols: [5, 6, 7, 8, 9, 11, 12, 13],
+    rupiahCols: [5, 6, 7, 8, 9, 11, 12, 13, 14],
     pctCols: [10],
-    sumCols: [3, 4, 5, 6, 7, 8, 9, 11, 12, 13],
+    sumCols: [3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14],
     sumLabel: 'TOTAL HARIAN',
     freezeHeader: false,
   });
@@ -682,7 +697,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
   wsTime.pageSetup = { ...wsTime.pageSetup, printTitlesRow: '1:2' };
   wsTime.autoFilter = {
     from: { row: dailyHeaderRow, column: 1 },
-    to: { row: Math.max(dailyHeaderRow, dLast), column: 13 },
+    to: { row: Math.max(dailyHeaderRow, dLast), column: 14 },
   };
   rowCounts['Rekap Bulanan & Harian'] = report.daily.length;
 
@@ -1429,6 +1444,7 @@ function mapPayrollReportToWorkbookInput(report: PerShiftPayrollReport): Payroll
       omzet: report.grandTotal.omzet,
       labaKotor: report.grandTotal.labaKotor,
       biayaOperasional: report.grandTotal.biayaOperasional,
+      biayaAtkToko: report.grandTotal.biayaAtkToko,
       labaOperasionalBersih: report.grandTotal.labaOperasionalBersih,
       poolGaji: report.grandTotal.poolGaji,
       labaBersihToko: report.grandTotal.labaBersihToko,
@@ -1457,7 +1473,7 @@ export async function buildPayrollSlipsWorkbook(range: ReportRange): Promise<Exp
   appendFullPayrollWorkbookSheets(wb, input, generatedWib);
 
   const rowCounts: Record<string, number> = {
-    'Ringkasan Bagi Hasil': 10,
+    'Ringkasan Bagi Hasil': payrollReport.grandTotal.biayaAtkToko > 0 ? 11 : 10,
     'Rekap Gaji Per Shift': input.groups.length,
     'Semua Slip Gaji': input.groups.length,
     'Log Pertemuan & Audit Kas': input.shifts.length,
@@ -1513,7 +1529,16 @@ export async function buildBackupWorkbook(params: {
       ['HPP Terjual (Verified)', fin.summary.hppTerjual, 'Modal pokok barang terjual'],
       ['Laba Kotor (Gross Profit)', fin.summary.labaKotor, fin.summary.labaLengkap ? 'Laba lengkap' : 'Sebagian item belum memiliki HPP'],
       ['Biaya Operasional + Paten', fin.summary.biayaOperasional, 'Biaya harian + paten bulanan'],
-      ['Laba Bersih Hak Toko', fin.summary.labaBersih, 'Setelah dikurangi biaya & bagi hasil 50%'],
+      ...(fin.summary.biayaAtkToko > 0
+        ? [['Beban ATK Kasir (100% Wiramart)', fin.summary.biayaAtkToko, 'Kas keluar BIAYA_ATK shift — 0% potong bagi hasil 50:50'] as [string, string | number, string]]
+        : []),
+      [
+        'Laba Bersih Hak Toko',
+        fin.summary.labaBersih,
+        fin.summary.biayaAtkToko > 0
+          ? 'Laba Kotor - Biaya Operasional - Alokasi Bagi Hasil - Biaya ATK Kasir (100% Wiramart)'
+          : 'Setelah dikurangi biaya & bagi hasil 50%',
+      ],
     ];
   }
 

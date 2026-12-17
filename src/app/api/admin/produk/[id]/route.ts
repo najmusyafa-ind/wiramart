@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db/client';
 import {
   products,
+  categories,
   stockBatches,
   stockAdjustments,
   admins,
@@ -20,6 +21,7 @@ import {
 import { eq, and, isNull, ne, gt, gte, asc, inArray, sql } from 'drizzle-orm';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { getTodayWib, getOffsetDateWib } from '@/lib/utils/helpers';
+import { canCategoryBePerishable } from '@/lib/utils/expiryPolicy';
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -75,6 +77,8 @@ export async function PATCH(req: NextRequest, ctx: Context) {
     const [existing] = await tx
       .select({
         id: products.id,
+        categoryId: products.categoryId,
+        isPerishable: products.isPerishable,
         stockQty: products.stockQty,
         name: products.name,
         costPrice: products.costPrice,
@@ -86,6 +90,29 @@ export async function PATCH(req: NextRequest, ctx: Context) {
 
     if (!existing) {
       return { ok: false as const, status: 404, message: 'Produk tidak ditemukan' };
+    }
+
+    const effectiveIsPerishable = parsed.data.isPerishable ?? existing.isPerishable;
+    const effectiveCategoryId = parsed.data.categoryId ?? existing.categoryId;
+    if (
+      effectiveIsPerishable &&
+      (parsed.data.isPerishable !== undefined || parsed.data.categoryId !== undefined)
+    ) {
+      const [targetCat] = await tx
+        .select({ id: categories.id, name: categories.name })
+        .from(categories)
+        .where(and(eq(categories.id, effectiveCategoryId), isNull(categories.deletedAt)))
+        .limit(1);
+      if (!targetCat) {
+        return { ok: false as const, status: 400, message: 'Kategori tidak valid' };
+      }
+      if (!canCategoryBePerishable(targetCat.name)) {
+        return {
+          ok: false as const,
+          status: 400,
+          message: 'Kategori non-makanan tidak dapat ditandai sebagai Makanan Harian (Perishable).',
+        };
+      }
     }
 
     if (

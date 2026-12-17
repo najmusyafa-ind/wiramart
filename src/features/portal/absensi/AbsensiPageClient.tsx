@@ -116,6 +116,7 @@ const SOURCE_LABELS: Record<string, { label: string; bg: string; color: string }
   KIOSK:             { label: 'Kiosk',       bg: '#f0fdf4', color: '#15803d' },
   LOGIN_AUTO:        { label: 'Login POS',   bg: '#f8fafc', color: '#475569' },
   SWAP_APPROVED:     { label: 'Tukar Shift', bg: '#f5f3ff', color: '#6d28d9' },
+  SELF_IJIN:         { label: 'Izin Mandiri', bg: '#fffbeb', color: '#b45309' },
 };
 
 const JS_DAY_TO_ENUM: Record<number, string> = {
@@ -2383,6 +2384,25 @@ export default function AbsensiPage() {
                       </div>
                       <StatusBadge status={r.status} />
                     </div>
+                    {(r.verificationSource || r.roleTask || r.notes) && (
+                      <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        {(r.verificationSource || r.roleTask) && (
+                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                            <SourcePill source={r.verificationSource} />
+                            {r.roleTask && (
+                              <span style={{ fontSize: '0.7rem', color: '#334155', fontWeight: 600 }}>
+                                {r.roleTask}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {r.notes && (
+                          <div style={{ fontSize: '0.74rem', color: '#475569', lineHeight: 1.4, overflowWrap: 'anywhere' }}>
+                            {r.notes}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #f1f5f9' }}>
                       <div style={{ fontSize: '0.72rem', color: '#475569' }}>
                         Masuk:{' '}

@@ -13,7 +13,7 @@ import {
   getWarehouseIdleTimeoutPolicy,
 } from '@/lib/utils/idle-timeout';
 import { getDashboardPathForRole } from '@/lib/utils/routes';
-import { requiresExpiryDate } from '@/lib/utils/expiryPolicy';
+import { requiresExpiryDate, canCategoryBePerishable } from '@/lib/utils/expiryPolicy';
 import {
   Package,
   Clock,
@@ -744,9 +744,10 @@ export default function GudangPortalPage() {
       return;
     }
     const selectedCatName = categoriesList.find((c) => c.id === newProdCategoryId)?.name ?? null;
+    const effectiveIsPerishable = canCategoryBePerishable(selectedCatName) && newProdIsPerishable;
     const mustHaveExpiry = requiresExpiryDate({
       categoryName: selectedCatName,
-      isPerishable: newProdIsPerishable,
+      isPerishable: effectiveIsPerishable,
     });
     const effectiveExpiryDate = !mustHaveExpiry && newProdNoExpiry ? null : newProdExpiryDate;
 
@@ -776,7 +777,7 @@ export default function GudangPortalPage() {
           sellingPrice: sellNum,
           initialQty: Math.max(1, Number(newProdInitialQty)),
           expiryDate: effectiveExpiryDate,
-          isPerishable: newProdIsPerishable,
+          isPerishable: effectiveIsPerishable,
           perishableType: newProdPerishableType,
           supplierName: newProdSupplier.trim() || null,
           notes: newProdNotes.trim() || null,
@@ -3550,7 +3551,21 @@ export default function GudangPortalPage() {
                         const nextId = e.target.value;
                         setNewProdCategoryId(nextId);
                         const nextCatName = categoriesList.find((c) => c.id === nextId)?.name ?? null;
-                        if (requiresExpiryDate({ categoryName: nextCatName, isPerishable: newProdIsPerishable })) {
+                        const canBePerishable = Boolean(nextCatName) && canCategoryBePerishable(nextCatName);
+                        const didResetPerishable = newProdIsPerishable && !canBePerishable;
+                        const nextIsPerishable = canBePerishable ? newProdIsPerishable : false;
+                        if (didResetPerishable) {
+                          setNewProdIsPerishable(false);
+                          if (!requiresExpiryDate({ categoryName: nextCatName, isPerishable: false })) {
+                            setNewProdExpiryDate('');
+                            setNewProdNoExpiry(true);
+                          } else {
+                            setNewProdNoExpiry(false);
+                            if (newProdExpiryDate === getTodayWibStr() || !newProdExpiryDate) {
+                              setNewProdExpiryDate(addDaysWibStr(30));
+                            }
+                          }
+                        } else if (requiresExpiryDate({ categoryName: nextCatName, isPerishable: nextIsPerishable })) {
                           setNewProdNoExpiry(false);
                           if (!newProdExpiryDate) {
                             setNewProdExpiryDate(addDaysWibStr(30));
@@ -3688,9 +3703,11 @@ export default function GudangPortalPage() {
 
                   {(() => {
                     const selectedCatName = categoriesList.find((c) => c.id === newProdCategoryId)?.name ?? null;
+                    const effectiveIsPerishable =
+                      Boolean(selectedCatName) && canCategoryBePerishable(selectedCatName) && newProdIsPerishable;
                     const newProdMustExpire = requiresExpiryDate({
                       categoryName: selectedCatName,
-                      isPerishable: newProdIsPerishable,
+                      isPerishable: effectiveIsPerishable,
                     });
                     const isNoExpiryActive = !newProdMustExpire && newProdNoExpiry;
                     return (
@@ -3802,51 +3819,74 @@ export default function GudangPortalPage() {
                 </div>
 
                 {/* Tipe Produk: Makanan Harian */}
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    backgroundColor: '#f8fafc',
-                    border: '1px solid #e2e8f0',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                  }}
-                >
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', fontWeight: 700, color: '#1e293b', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={newProdIsPerishable}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setNewProdIsPerishable(checked);
-                        if (checked) {
-                          setNewProdNoExpiry(false);
-                          setNewProdExpiryDate(getTodayWibStr());
-                        }
-                      }}
-                    />
-                    <span>Tandai sebagai Makanan Harian / Basah (Wajib habis hari ini)</span>
-                  </label>
-
-                  {newProdIsPerishable && (
-                    <select
-                      value={newProdPerishableType}
-                      onChange={(e) => setNewProdPerishableType(e.target.value as 'KONSINYASI' | 'BELI_LEPAS')}
+                {(() => {
+                  const selectedCatName = categoriesList.find((c) => c.id === newProdCategoryId)?.name ?? null;
+                  const canBePerishable = Boolean(selectedCatName) && canCategoryBePerishable(selectedCatName);
+                  return (
+                    <div
                       style={{
-                        width: '100%',
-                        padding: '6px 10px',
-                        borderRadius: 6,
-                        border: '1px solid #cbd5e1',
-                        fontSize: '0.8rem',
-                        backgroundColor: '#fff',
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        backgroundColor: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
                       }}
                     >
-                      <option value="KONSINYASI">Konsinyasi (Titip Jual Mitra / Ibu Kantin)</option>
-                      <option value="BELI_LEPAS">Beli Lepas (Modal Toko)</option>
-                    </select>
-                  )}
-                </div>
+                      {!canBePerishable ? (
+                        <div style={{ fontSize: '0.74rem', color: '#64748b', lineHeight: 1.45 }}>
+                          {selectedCatName ? (
+                            <>
+                              <strong>Makanan Harian (Perishable) nonaktif</strong> untuk kategori{' '}
+                              <strong>{selectedCatName}</strong>. Hanya berlaku untuk makanan, jajanan, minuman, atau titipan.
+                            </>
+                          ) : (
+                            <>
+                              <strong>Makanan Harian (Perishable)</strong> aktif setelah memilih kategori makanan, jajanan, minuman, atau titipan.
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', fontWeight: 700, color: '#1e293b', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={newProdIsPerishable}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setNewProdIsPerishable(checked);
+                                if (checked) {
+                                  setNewProdNoExpiry(false);
+                                  setNewProdExpiryDate(getTodayWibStr());
+                                }
+                              }}
+                            />
+                            <span>Tandai sebagai Makanan Harian / Basah (Wajib habis hari ini)</span>
+                          </label>
+
+                          {newProdIsPerishable && (
+                            <select
+                              value={newProdPerishableType}
+                              onChange={(e) => setNewProdPerishableType(e.target.value as 'KONSINYASI' | 'BELI_LEPAS')}
+                              style={{
+                                width: '100%',
+                                padding: '6px 10px',
+                                borderRadius: 6,
+                                border: '1px solid #cbd5e1',
+                                fontSize: '0.8rem',
+                                backgroundColor: '#fff',
+                              }}
+                            >
+                              <option value="KONSINYASI">Konsinyasi (Titip Jual Mitra / Ibu Kantin)</option>
+                              <option value="BELI_LEPAS">Beli Lepas (Modal Toko)</option>
+                            </select>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <div>

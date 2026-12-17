@@ -51,6 +51,7 @@ type ClosingPreview = {
   alokasiGajiKaryawan?: number;
   persenBagiHasil?: number;
   biayaOperasional: number;
+  biayaAtkToko?: number;
   labaBersih: number;
   totalCashDiscrepancy: number;
   selisihSeverity: 'HIJAU' | 'KUNING' | 'MERAH';
@@ -704,7 +705,13 @@ export default function TutupBukuModal({
                     </div>
                     <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', marginTop: 2 }}>
                       Laba Kotor − Gaji {preview.persenBagiHasil ?? 50}% − Biaya
+                      {(preview.biayaAtkToko ?? 0) > 0 ? ' − ATK Kasir' : ''}
                     </div>
+                    {(preview.biayaAtkToko ?? 0) > 0 && (
+                      <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'hsl(0 72% 42%)', marginTop: 2 }}>
+                        Beban ATK Kasir (100% Wiramart): -{fmtRp(preview.biayaAtkToko ?? 0)}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

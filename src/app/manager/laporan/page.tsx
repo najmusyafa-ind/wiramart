@@ -103,6 +103,7 @@ type LaporanData = {
     unitTanpaHpp: number;
     labaLengkap: boolean;
     biayaOperasional: number;
+    biayaAtkToko?: number;
     labaBersih: number;
   };
   monthly?: MonthlyBreakdownRow[];
@@ -1110,6 +1111,11 @@ export default function LaporanPage() {
                 <div className="rep-kpi__sub">
                   Biaya {formatRupiah(data.summary.biayaOperasional)}
                 </div>
+                {(data.summary.biayaAtkToko ?? 0) > 0 && (
+                  <div className="rep-kpi__sub" style={{ color: 'hsl(0 72% 42%)', fontWeight: 600 }}>
+                    Beban ATK Kasir (100% Wiramart): -{formatRupiah(data.summary.biayaAtkToko ?? 0)}
+                  </div>
+                )}
               </article>
             </div>
 
@@ -1157,7 +1163,14 @@ export default function LaporanPage() {
                           <td className="text-right" style={{ color: m.labaKotor < 0 ? 'var(--color-error)' : 'var(--color-success)' }}>{formatRupiah(m.labaKotor)}</td>
                           <td className="text-right" style={{ color: 'var(--color-primary)', fontWeight: 'var(--weight-medium)' }}>{formatRupiah(m.alokasiGajiKaryawan)}</td>
                           <td className="text-right">{formatRupiah(m.biayaOperasional)}</td>
-                          <td className="text-right" style={{ fontWeight: 'var(--weight-bold)', color: m.labaBersih < 0 ? 'var(--color-error)' : 'var(--color-success)' }}>{formatRupiah(m.labaBersih)}</td>
+                          <td className="text-right" style={{ fontWeight: 'var(--weight-bold)', color: m.labaBersih < 0 ? 'var(--color-error)' : 'var(--color-success)' }}>
+                            <div>{formatRupiah(m.labaBersih)}</div>
+                            {m.biayaAtkToko > 0 && (
+                              <div style={{ fontSize: '0.68rem', fontWeight: 500, color: 'hsl(0 72% 42%)' }}>
+                                Beban ATK Kasir (100% Wiramart): -{formatRupiah(m.biayaAtkToko)}
+                              </div>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

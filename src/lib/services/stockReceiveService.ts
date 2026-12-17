@@ -22,7 +22,7 @@ import {
 } from '@/lib/db/schema';
 import { eq, and, desc, isNull, inArray, sql, count, lte } from 'drizzle-orm';
 import { AppError, getTodayWib } from '@/lib/utils/helpers';
-import { requiresExpiryDate } from '@/lib/utils/expiryPolicy';
+import { requiresExpiryDate, canCategoryBePerishable } from '@/lib/utils/expiryPolicy';
 import { resolveNormalizedSupplierId } from '@/lib/services/supplierResolver';
 
 export const GUDANG_AUTO_APPROVE_GRACE_MS = 5 * 60 * 1000;
@@ -347,6 +347,14 @@ export async function proposeNewProductByWarehouse(
 
   if (!cat) {
     throw new AppError('BAD_REQUEST', 'Kategori produk tidak valid atau nonaktif.', 400);
+  }
+
+  if (input.isPerishable && !canCategoryBePerishable(cat.name)) {
+    throw new AppError(
+      'BAD_REQUEST',
+      'Kategori non-makanan tidak dapat ditandai sebagai Makanan Harian (Perishable).',
+      400,
+    );
   }
 
   const mustHaveExpiry = requiresExpiryDate({

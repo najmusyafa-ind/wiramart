@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ChevronLeft, Calculator, QrCode, AlertTriangle,
-  Receipt, Calendar, Loader2, ArrowLeft, ArrowRight,
+  Receipt, Calendar, Loader2, ArrowLeft, ArrowRight, ArrowLeftRight,
   Printer, RefreshCw, CheckCircle2, XCircle, Clock,
   Coins, TrendingDown, TrendingUp, HandCoins,
 } from 'lucide-react';
@@ -47,6 +47,7 @@ const fmtTanggalPanjang = (tgl: string) => {
 async function requestRecap(targetDate: string, shiftId: string, targetPage: number, signal?: AbortSignal) {
   const shiftQuery = shiftId ? `&shiftId=${shiftId}` : '';
   const res = await fetch(`/api/kasir/rekap-harian?tanggal=${targetDate}${shiftQuery}&page=${targetPage}&limit=15`, {
+    cache: 'no-store',
     signal,
   });
   if (res.status === 401 || res.status === 403) {
@@ -82,6 +83,9 @@ export default function CashierRecapPage() {
   );
   const [loading, setLoading] = useState<boolean>(() => !recapMemCache.has(initialCacheKey));
   const [error, setError] = useState<string | null>(null);
+  const [togglingTxId, setTogglingTxId] = useState<string | null>(null);
+  const [toggleSuccessMsg, setToggleSuccessMsg] = useState<string | null>(null);
+  const toggleSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [titipanRows, setTitipanRows] = useState<Array<{
     id: string;
     mitraName: string;
@@ -126,15 +130,17 @@ export default function CashierRecapPage() {
     [router],
   );
 
-  const fetchRecap = useCallback(async (targetDate: string, shiftId: string, targetPage: number) => {
+  const fetchRecap = useCallback(async (targetDate: string, shiftId: string, targetPage: number): Promise<boolean> => {
     const cKey = makeRecapCacheKey(targetDate, shiftId, targetPage);
     if (!recapMemCache.has(cKey)) setLoading(true);
     setError(null);
     try {
       const result = await requestRecap(targetDate, shiftId, targetPage);
       applyRecapResult(result, cKey);
+      return result.status === 'ok';
     } catch {
       setError('Terjadi kendala jaringan saat memuat rekapitulasi kasir.');
+      return false;
     } finally {
       setLoading(false);
     }
@@ -191,7 +197,70 @@ export default function CashierRecapPage() {
 
   const s = data?.summary;
   const effectiveShiftId = selectedShiftId || data?.activeShiftId || '';
-  const activeShift = data?.shiftsSaya?.find((sh) => sh.id === effectiveShiftId) ?? data?.shiftsSaya?.[0];
+  const activeShift = effectiveShiftId
+    ? data?.shiftsSaya?.find((sh) => sh.id === effectiveShiftId)
+    : data?.shiftsSaya?.[0];
+  const isViewingActiveShift = Boolean(effectiveShiftId && activeShift?.status === 'ACTIVE');
+
+  useEffect(() => {
+    return () => {
+      if (toggleSuccessTimerRef.current) {
+        clearTimeout(toggleSuccessTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleTogglePaymentMethod = async (t: CashierRecapItemDTO) => {
+    if (togglingTxId) return;
+    const targetMethod: 'CASH' | 'QRIS' = t.paymentMethod === 'CASH' ? 'QRIS' : 'CASH';
+    const fromLabel = t.paymentMethod === 'CASH' ? 'Tunai' : 'QRIS';
+    const toLabel = targetMethod === 'CASH' ? 'Tunai' : 'QRIS';
+    const confirmed = window.confirm(
+      `Ubah metode pembayaran ${t.invoiceNumber} (${rp(t.grossAmount)}) dari ${fromLabel} ke ${toLabel}?`,
+    );
+    if (!confirmed) return;
+
+    setTogglingTxId(t.id);
+    setError(null);
+    setToggleSuccessMsg(null);
+    try {
+      const res = await fetch(`/api/kasir/transaksi/${t.id}/metode-bayar`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paymentMethod: targetMethod }),
+      });
+      if (res.status === 401) {
+        router.push('/kasir/login');
+        return;
+      }
+      const json = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        data?: { message?: string };
+      };
+      if (!res.ok || !json.success) {
+        setError(json.error ?? 'Gagal mengubah metode pembayaran.');
+        return;
+      }
+      recapMemCache.clear();
+      const refreshed = await fetchRecap(tanggal, selectedShiftId, page);
+      if (refreshed) {
+        setToggleSuccessMsg(
+          json.data?.message ?? `Metode pembayaran ${t.invoiceNumber} berhasil diubah ke ${toLabel}.`,
+        );
+        if (toggleSuccessTimerRef.current) {
+          clearTimeout(toggleSuccessTimerRef.current);
+        }
+        toggleSuccessTimerRef.current = setTimeout(() => {
+          setToggleSuccessMsg(null);
+        }, 4000);
+      }
+    } catch {
+      setError('Terjadi kendala jaringan saat mengubah metode pembayaran.');
+    } finally {
+      setTogglingTxId(null);
+    }
+  };
 
   return (
     <div style={{ minHeight: '100svh', background: 'var(--color-bg)', color: 'var(--color-text)', paddingBottom: 48 }}>
@@ -474,6 +543,27 @@ export default function CashierRecapPage() {
           </div>
         )}
 
+        {toggleSuccessMsg && (
+          <div
+            className="no-print"
+            role="status"
+            style={{
+              background: 'hsl(150 65% 95%)',
+              border: '1px solid hsl(150 55% 74%)',
+              borderRadius: 12,
+              padding: '12px 16px',
+              color: 'hsl(150 75% 24%)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              marginBottom: 16,
+            }}
+          >
+            <CheckCircle2 size={18} style={{ flexShrink: 0 }} />
+            <span style={{ fontSize: 13, fontWeight: 600 }}>{toggleSuccessMsg}</span>
+          </div>
+        )}
+
         {/* ── Ringkasan Riwayat: Cash, QRIS, & Modal Awal ── */}
         {!loading && s && (
           <>
@@ -640,27 +730,61 @@ export default function CashierRecapPage() {
                               </td>
 
                               <td style={{ padding: '14px 16px' }}>
-                                <span style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                  padding: '3px 8px',
-                                  borderRadius: 6,
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  background: isSplit
-                                    ? 'hsl(260 70% 94%)'
-                                    : t.paymentMethod === 'CASH'
-                                    ? 'hsl(150 65% 92%)'
-                                    : 'hsl(200 80% 92%)',
-                                  color: isSplit
-                                    ? 'hsl(260 65% 35%)'
-                                    : t.paymentMethod === 'CASH'
-                                    ? 'hsl(150 75% 24%)'
-                                    : 'hsl(200 85% 28%)',
-                                }}>
-                                  {isSplit ? 'SPLIT' : t.paymentMethod}
-                                </span>
+                                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                                  <span style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '3px 8px',
+                                    borderRadius: 6,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    background: isSplit
+                                      ? 'hsl(260 70% 94%)'
+                                      : t.paymentMethod === 'CASH'
+                                      ? 'hsl(150 65% 92%)'
+                                      : 'hsl(200 80% 92%)',
+                                    color: isSplit
+                                      ? 'hsl(260 65% 35%)'
+                                      : t.paymentMethod === 'CASH'
+                                      ? 'hsl(150 75% 24%)'
+                                      : 'hsl(200 85% 28%)',
+                                  }}>
+                                    {isSplit ? 'SPLIT' : t.paymentMethod}
+                                  </span>
+                                  {isViewingActiveShift && t.status === 'COMPLETED' && !isSplit && (
+                                    <button
+                                      type="button"
+                                      className="no-print"
+                                      onClick={() => void handleTogglePaymentMethod(t)}
+                                      disabled={togglingTxId !== null}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 4,
+                                        minHeight: 40,
+                                        padding: '6px 10px',
+                                        borderRadius: 7,
+                                        border: '1px solid var(--color-border)',
+                                        background: 'var(--color-surface-muted)',
+                                        color: 'var(--color-text-secondary)',
+                                        fontSize: 11,
+                                        fontWeight: 700,
+                                        cursor: togglingTxId !== null ? 'wait' : 'pointer',
+                                        opacity: togglingTxId !== null && togglingTxId !== t.id ? 0.55 : 1,
+                                        transition: 'background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms cubic-bezier(0.16, 1, 0.3, 1)',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {togglingTxId === t.id ? (
+                                        <Loader2 size={12} className="spin-icon" />
+                                      ) : (
+                                        <ArrowLeftRight size={12} />
+                                      )}
+                                      <span>{t.paymentMethod === 'CASH' ? 'Ubah ke QRIS' : 'Ubah ke Tunai'}</span>
+                                    </button>
+                                  )}
+                                </div>
                               </td>
 
                               <td style={{ padding: '14px 16px', fontWeight: 700, color: 'var(--color-text)' }}>
@@ -754,6 +878,47 @@ export default function CashierRecapPage() {
                               </div>
                             </div>
                           </div>
+                          {isViewingActiveShift && t.status === 'COMPLETED' && !isSplit && (
+                            <div
+                              className="no-print"
+                              style={{
+                                marginTop: 10,
+                                paddingTop: 10,
+                                borderTop: '1px solid var(--color-border)',
+                              }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void handleTogglePaymentMethod(t)}
+                                disabled={togglingTxId !== null}
+                                style={{
+                                  width: '100%',
+                                  minHeight: 44,
+                                  padding: '8px 12px',
+                                  borderRadius: 10,
+                                  border: '1px solid var(--color-border)',
+                                  background: 'var(--color-surface-muted)',
+                                  color: 'var(--color-text)',
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  cursor: togglingTxId !== null ? 'wait' : 'pointer',
+                                  opacity: togglingTxId !== null && togglingTxId !== t.id ? 0.55 : 1,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: 6,
+                                  transition: 'background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms cubic-bezier(0.16, 1, 0.3, 1)',
+                                }}
+                              >
+                                {togglingTxId === t.id ? (
+                                  <Loader2 size={14} className="spin-icon" />
+                                ) : (
+                                  <ArrowLeftRight size={14} />
+                                )}
+                                <span>{t.paymentMethod === 'CASH' ? 'Ubah ke QRIS' : 'Ubah ke Tunai'}</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}

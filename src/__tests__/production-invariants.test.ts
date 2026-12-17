@@ -35,6 +35,7 @@ import {
 import {
   canSkipExpiryForCategory,
   requiresExpiryDate,
+  canCategoryBePerishable,
 } from '@/lib/utils/expiryPolicy';
 import { ProposeNewProductSchema } from '@/lib/services/stockReceiveService';
 import {
@@ -607,6 +608,48 @@ describe('3. Public Schema v4.5, RLS Security, Index & Delivery Buckets (Read-On
     const parsedValidDate = ProposeNewProductSchema.parse({ ...basePayload, expiryDate: '2027-04-29' });
     assert.equal(parsedValidDate.expiryDate, '2027-04-29');
     assert.equal(ProposeNewProductSchema.safeParse({ ...basePayload, expiryDate: '29/04/2027' }).success, false);
+
+    // Guard anti-salah-centang isPerishable (kasus Jedai): hanya kategori konsumsi/pangan yang diizinkan
+    for (const allowed of [
+      'Makanan',
+      'Makanan Berat',
+      'Jajanan',
+      'Snack',
+      'Cemilan',
+      'Minuman',
+      'Kue',
+      'Roti',
+      'Konsumsi',
+      'Titipan Harian',
+    ]) {
+      assert.equal(
+        canCategoryBePerishable(allowed),
+        true,
+        `Kategori "${allowed}" harus diizinkan sebagai Makanan Harian (Perishable)`,
+      );
+    }
+    for (const disallowed of [
+      'ATK',
+      'ATK & Perlengkapan',
+      'Lainnya',
+      'Aksesoris',
+      'Obat & Kesehatan',
+      'Non Kuliner & Harian',
+      'Non-Makanan',
+      'Non Makanan',
+      'Non-Minuman',
+      'Non Jajanan',
+      '',
+      '   ',
+      null,
+      undefined,
+    ]) {
+      assert.equal(
+        canCategoryBePerishable(disallowed),
+        false,
+        `Kategori "${String(disallowed)}" wajib ditolak sebagai Makanan Harian (Perishable)`,
+      );
+    }
   });
 
   it('Invariant #19: Kebijakan SEO Publik (Paket 1) — hanya / dan /order yang terindeks pada produksi', () => {

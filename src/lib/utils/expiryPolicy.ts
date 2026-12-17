@@ -62,3 +62,18 @@ export function requiresExpiryDate(params: {
   if (params.isPerishable) return true;
   return !canSkipExpiryForCategory(params.categoryName);
 }
+
+const NON_FOOD_PREFIX_PATTERN = /\bnon[\s-]?(makanan|minuman|jajanan|konsumsi|kuliner|pangan)\b/i;
+const PERISHABLE_ALLOWED_PATTERN = /makanan|jajanan|snack|cemilan|minuman|kue|roti|konsumsi|titipan/i;
+
+/**
+ * Mengembalikan `true` HANYA jika kategori produk termasuk konsumsi/pangan
+ * yang boleh ditandai sebagai Makanan Harian (`isPerishable = true`).
+ * Mencegah salah centang Perishable pada kategori non-makanan (ATK, aksesoris, lainnya).
+ */
+export function canCategoryBePerishable(categoryName: string | null | undefined): boolean {
+  if (!categoryName) return false;
+  const trimmed = categoryName.trim();
+  if (!trimmed || NON_FOOD_PREFIX_PATTERN.test(trimmed)) return false;
+  return PERISHABLE_ALLOWED_PATTERN.test(trimmed);
+}

@@ -241,6 +241,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         alokasiGajiKaryawan: s.alokasiGajiKaryawan,
         persenBagiHasil: s.persenBagiHasil,
         biayaOperasional: s.biayaOperasional,
+        biayaAtkToko: s.biayaAtkToko,
         labaBersih: s.labaBersih,
         totalCashDiscrepancy,
         selisihSeverity,
@@ -447,6 +448,8 @@ export async function POST(req: NextRequest): Promise<Response> {
         newValues: JSON.stringify({
           closingDate,
           totalOmzet: s.omzet,
+          biayaOperasional: s.biayaOperasional,
+          biayaAtkToko: s.biayaAtkToko,
           netProfit: s.labaBersih,
           status: 'LOCKED',
           notes: notes || null,
@@ -459,6 +462,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     return apiOk({
       message: `Tutup Buku Harian tanggal ${closingDate} berhasil dikunci.`,
       closing: result,
+      biayaAtkToko: s.biayaAtkToko,
     });
   } catch (err: unknown) {
     if (err instanceof AppError) {

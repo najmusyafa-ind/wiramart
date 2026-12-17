@@ -89,6 +89,7 @@ export interface PayrollWorkbookInput {
     omzet: number;
     labaKotor: number;
     biayaOperasional: number;
+    biayaAtkToko?: number;
     labaOperasionalBersih: number;
     poolGaji: number;
     labaBersihToko: number;
@@ -223,6 +224,8 @@ export function appendPayrollSummarySheet(
   });
 
   const gt = input.grandTotal;
+  const biayaAtkToko = Math.round(toSafeExcelNum(gt.biayaAtkToko ?? 0));
+  const hasBiayaAtk = biayaAtkToko > 0;
   const rows: Array<{
     pos: string;
     val: number | { formula: string; result: number };
@@ -236,10 +239,21 @@ export function appendPayrollSummarySheet(
     { pos: 'Beban Operasional + Biaya Paten', val: Math.round(toSafeExcelNum(gt.biayaOperasional)), fmt: EXCEL_FMT.RUPIAH, desc: 'Biaya operasional input harian + alokasi paten Rp 50.000/bulan aktif' },
     { pos: 'Laba Bersih Operasional', val: { formula: 'MAX(0,B7-B8)', result: Math.round(toSafeExcelNum(gt.labaOperasionalBersih)) }, fmt: EXCEL_FMT.RUPIAH, desc: 'Laba Kotor dikurangi Beban Operasional Toko', highlight: true },
     { pos: 'Alokasi Hak Mahasiswa (50%)', val: Math.round(toSafeExcelNum(gt.poolGaji)), fmt: EXCEL_FMT.RUPIAH, desc: 'Plafon total bagi hasil seluruh kelompok shift', highlight: true },
-    { pos: 'Alokasi Kas Toko Wiramart (50%)', val: Math.round(toSafeExcelNum(gt.labaBersihToko)), fmt: EXCEL_FMT.RUPIAH, desc: 'Bagian kas bersih toko (termasuk potongan tekor terkonfirmasi bila ada)', highlight: true },
+    ...(hasBiayaAtk
+      ? [{ pos: 'Beban ATK / Kebutuhan Toko Kasir (100% Wiramart)', val: biayaAtkToko, fmt: EXCEL_FMT.RUPIAH, desc: 'Kas keluar BIAYA_ATK shift — 100% beban laba toko, 0% potong bagi hasil 50:50' }]
+      : []),
+    {
+      pos: 'Alokasi Kas Toko Wiramart (50%)',
+      val: Math.round(toSafeExcelNum(gt.labaBersihToko)),
+      fmt: EXCEL_FMT.RUPIAH,
+      desc: hasBiayaAtk
+        ? 'Laba Kotor - Biaya Operasional - Alokasi Bagi Hasil - Biaya ATK Kasir (100% Wiramart) + potongan tekor terkonfirmasi'
+        : 'Bagian kas bersih toko (termasuk potongan tekor terkonfirmasi bila ada)',
+      highlight: true,
+    },
     { pos: 'Potongan Tekor Laci Terkonfirmasi', val: Math.round(toSafeExcelNum(gt.totalShortageDeduction)), fmt: EXCEL_FMT.RUPIAH, desc: 'Potongan tekor yang dikembalikan ke Kas Toko' },
     { pos: 'Total Upah Terdistribusi ke Shift', val: Math.round(toSafeExcelNum(gt.totalDistributed)), fmt: EXCEL_FMT.RUPIAH, desc: 'Akumulasi upah utuh seluruh kelompok shift pada periode ini' },
-    { pos: 'Sisa Saldo Pool (Selisih Pembulatan)', val: { formula: 'B10-B12-B13', result: Math.round(toSafeExcelNum(gt.sisaPool)) }, fmt: EXCEL_FMT.RUPIAH, desc: 'Metode pembulatan Hamilton memastikan sisa pembulatan Rp 0' },
+    { pos: 'Sisa Saldo Pool (Selisih Pembulatan)', val: { formula: hasBiayaAtk ? 'B10-B13-B14' : 'B10-B12-B13', result: Math.round(toSafeExcelNum(gt.sisaPool)) }, fmt: EXCEL_FMT.RUPIAH, desc: 'Metode pembulatan Hamilton memastikan sisa pembulatan Rp 0' },
   ];
 
   rows.forEach((item, idx) => {
@@ -262,7 +276,7 @@ export function appendPayrollSummarySheet(
     r.height = calcWrapRowHeight([{ text: item.desc, width: cols[2]!.width }], 21, 14);
   });
 
-  const noteStart = 17;
+  const noteStart = 5 + rows.length + 2;
   ws.mergeCells(`A${noteStart}:C${noteStart}`);
   const noteTitle = ws.getCell(`A${noteStart}`);
   noteTitle.value = 'PEDOMAN & FORMULA PENGGAJIAN PER SHIFT WIRAMART';

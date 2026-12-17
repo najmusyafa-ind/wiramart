@@ -1297,10 +1297,11 @@ function PaymentModal({
 
 // ── Success Modal (Struk) ──────────────────────────────
 function SuccessModal({
-  invoiceNumber, total, change, method, kasirName,
+  transactionId, invoiceNumber, total, change, method, kasirName,
   storeName, storeAddress, storePhone,
-  items, payments, supplierAlerts, onClose,
+  items, payments, supplierAlerts, onPaymentMethodChanged, onClose,
 }: {
+  transactionId: string;
   invoiceNumber: string;
   total: number;
   change: number | null;
@@ -1312,9 +1313,17 @@ function SuccessModal({
   items: { name: string; qty: number; price: number }[];
   payments?: SplitPaymentDetail[];
   supplierAlerts?: SupplierTransitionAlert[];
+  onPaymentMethodChanged?: (updated: {
+    method: 'CASH' | 'QRIS';
+    change: number | null;
+    payments: SplitPaymentDetail[];
+  }) => void;
   onClose: () => void;
 }) {
   const uid = useId();
+  const [togglingMethod, setTogglingMethod] = useState(false);
+  const [toggleError, setToggleError] = useState<string | null>(null);
+  const [toggleSuccess, setToggleSuccess] = useState<string | null>(null);
   const now = new Date().toLocaleString('id-ID', {
     day: '2-digit', month: 'long', year: 'numeric',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -1323,6 +1332,80 @@ function SuccessModal({
   const isSplit = method === 'SPLIT' || (payments && payments.length > 1);
   const qrisDetail = payments?.find((p) => p.paymentMethod === 'QRIS');
   const cashDetail = payments?.find((p) => p.paymentMethod === 'CASH');
+
+  async function handleTogglePaymentMethod() {
+    if (isSplit || !transactionId || togglingMethod) return;
+    const targetMethod: 'CASH' | 'QRIS' = method === 'CASH' ? 'QRIS' : 'CASH';
+    const targetLabel = targetMethod === 'CASH' ? 'Tunai' : 'QRIS';
+    const confirmed = window.confirm(
+      `Ubah metode pembayaran ${invoiceNumber} (${rp(total)}) ke ${targetLabel}?`,
+    );
+    if (!confirmed) return;
+
+    setTogglingMethod(true);
+    setToggleError(null);
+    setToggleSuccess(null);
+    try {
+      const res = await fetch(`/api/kasir/transaksi/${transactionId}/metode-bayar`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paymentMethod: targetMethod }),
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        data?: {
+          paymentMethod?: 'CASH' | 'QRIS';
+          changeAmount?: number | null;
+          payments?: Array<{
+            paymentMethod: 'CASH' | 'QRIS';
+            amount: number;
+            cashReceived?: number | null;
+            changeAmount?: number | null;
+          }>;
+          message?: string;
+        };
+      };
+
+      if (!res.ok || !json.success) {
+        setToggleError(json.error ?? 'Gagal mengubah metode pembayaran.');
+        return;
+      }
+
+      const nextMethod = json.data?.paymentMethod ?? targetMethod;
+      const nextChange =
+        json.data?.changeAmount !== undefined
+          ? json.data.changeAmount
+          : nextMethod === 'CASH'
+            ? 0
+            : null;
+      const nextPayments: SplitPaymentDetail[] = Array.isArray(json.data?.payments)
+        ? json.data.payments.map((p) => ({
+            paymentMethod: p.paymentMethod,
+            amount: p.amount,
+            ...(p.cashReceived !== null && p.cashReceived !== undefined
+              ? { cashReceived: p.cashReceived }
+              : {}),
+            ...(p.changeAmount !== null && p.changeAmount !== undefined
+              ? { changeAmount: p.changeAmount }
+              : {}),
+          }))
+        : [];
+
+      onPaymentMethodChanged?.({
+        method: nextMethod,
+        change: nextChange,
+        payments: nextPayments,
+      });
+      setToggleSuccess(
+        json.data?.message ?? `Metode pembayaran berhasil diubah ke ${targetLabel}.`,
+      );
+    } catch {
+      setToggleError('Gagal terhubung ke server saat mengubah metode pembayaran.');
+    } finally {
+      setTogglingMethod(false);
+    }
+  }
 
   function handlePrint() {
     const printContent = document.getElementById(`${uid}-struk`);
@@ -1524,6 +1607,73 @@ function SuccessModal({
               Terima kasih sudah berbelanja.
             </div>
           </div>
+
+          {!isSplit && Boolean(transactionId) && (
+            <div className="no-print" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {toggleSuccess && (
+                <div
+                  role="status"
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--color-success-light)',
+                    border: '1px solid var(--color-success)',
+                    color: 'hsl(145 65% 24%)',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    textAlign: 'center',
+                  }}
+                >
+                  {toggleSuccess}
+                </div>
+              )}
+              {toggleError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--color-error-light)',
+                    border: '1px solid var(--color-error)',
+                    color: 'var(--color-error)',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    textAlign: 'center',
+                  }}
+                >
+                  {toggleError}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleTogglePaymentMethod()}
+                disabled={togglingMethod}
+                className="btn btn-secondary"
+                style={{
+                  width: '100%',
+                  minHeight: 44,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 700,
+                }}
+              >
+                {togglingMethod ? (
+                  <>
+                    <Loader2 size={14} className="spin-icon" />
+                    <span>Mengubah Metode...</span>
+                  </>
+                ) : (
+                  <>
+                    <ArrowLeftRight size={14} />
+                    <span>{method === 'CASH' ? 'Salah Klik? Ubah ke QRIS' : 'Salah Klik? Ubah ke Tunai'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
 
           {/* Action buttons */}
           <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
@@ -1912,8 +2062,16 @@ export default function PosPage() {
   } | null>(null);
   const [showKasGerak, setShowKasGerak] = useState(false);
   const [kasGerakInitialTab, setKasGerakInitialTab] = useState<'CASH_OUT' | 'CASH_IN'>('CASH_OUT');
-  const openKasGerak = (tab: 'CASH_OUT' | 'CASH_IN' = 'CASH_OUT') => {
+  const [kasGerakInitCat, setKasGerakInitCat] = useState<string | undefined>(undefined);
+  const reopenTutupAfterKasGerakRef = useRef(false);
+  const openKasGerak = (
+    tab: 'CASH_OUT' | 'CASH_IN' = 'CASH_OUT',
+    initialCategory?: string,
+    reopenTutup = false,
+  ) => {
     setKasGerakInitialTab(tab);
+    setKasGerakInitCat(initialCategory);
+    reopenTutupAfterKasGerakRef.current = reopenTutup;
     setShowKasGerak(true);
   };
   const [showSisaMakanan, setShowSisaMakanan] = useState(false);
@@ -1970,6 +2128,7 @@ export default function PosPage() {
     };
   } | null>(null);
   const [lastTx, setLastTx] = useState<{
+    transactionId: string;
     invoiceNumber: string;
     total: number;
     change: number | null;
@@ -2679,6 +2838,7 @@ export default function PosPage() {
         setSupplierTransitionBanner(txSupplierAlerts);
       }
       setLastTx({
+        transactionId: json.data.transactionId,
         invoiceNumber: json.data.invoiceNumber,
         total: json.data.grossAmount,
         change: json.data.changeAmount,
@@ -3058,9 +3218,9 @@ export default function PosPage() {
                     {rp(Math.round(Number(session?.shift?.modalAwal ?? 100_000)))}
                   </strong>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ color: '#475569' }}>Kas Keluar Tercatat (Supplier/Titipan/Setor):</span>
-                  <strong style={{ color: (tutupKasSummary?.totalCashOut ?? 0) > 0 ? '#dc2626' : '#64748b' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: '#475569' }}>Kas Keluar Tercatat (Supplier / Titipan / ATK / Setor):</span>
+                  <strong style={{ color: (tutupKasSummary?.totalCashOut ?? 0) > 0 ? '#dc2626' : '#64748b', flexShrink: 0 }}>
                     {tutupKasSummary?.loading
                       ? 'Memuat...'
                       : (tutupKasSummary?.totalCashOut ?? 0) > 0
@@ -3091,17 +3251,46 @@ export default function PosPage() {
                     ))}
                   </div>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowTutupConfirm(false);
-                    openKasGerak('CASH_OUT');
-                  }}
-                  className="btn btn-secondary"
-                  style={{ minHeight: 36, fontSize: '0.74rem', fontWeight: 700, marginTop: 2 }}
-                >
-                  Catat Kas Laci (Supplier / Titipan / Ambil Uang)
-                </button>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, marginTop: 2 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTutupConfirm(false);
+                      openKasGerak('CASH_OUT', 'BAYAR_TITIPAN', true);
+                    }}
+                    className="btn btn-secondary"
+                    style={{
+                      minHeight: 44,
+                      padding: '6px 8px',
+                      fontSize: '0.73rem',
+                      fontWeight: 700,
+                      lineHeight: 1.25,
+                      whiteSpace: 'normal',
+                      textAlign: 'center',
+                    }}
+                  >
+                    Catat Supplier / Titipan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTutupConfirm(false);
+                      openKasGerak('CASH_OUT', 'BIAYA_ATK', true);
+                    }}
+                    className="btn btn-secondary"
+                    style={{
+                      minHeight: 44,
+                      padding: '6px 8px',
+                      fontSize: '0.73rem',
+                      fontWeight: 700,
+                      lineHeight: 1.25,
+                      whiteSpace: 'normal',
+                      textAlign: 'center',
+                    }}
+                  >
+                    Tambah Biaya ATK
+                  </button>
+                </div>
               </div>
 
               {/* Mode Switcher */}
@@ -3255,7 +3444,7 @@ export default function PosPage() {
                       type="button"
                       onClick={() => {
                         setShowTutupConfirm(false);
-                        openKasGerak('CASH_OUT');
+                        openKasGerak('CASH_OUT', undefined, true);
                       }}
                       style={{
                         minHeight: 36,
@@ -3295,7 +3484,7 @@ export default function PosPage() {
                       type="button"
                       onClick={() => {
                         setShowTutupConfirm(false);
-                        openKasGerak('CASH_IN');
+                        openKasGerak('CASH_IN', 'UANG_TIP', true);
                       }}
                       style={{
                         minHeight: 36,
@@ -4558,6 +4747,7 @@ export default function PosPage() {
       )}
       {showSuccess && lastTx && (
         <SuccessModal
+          transactionId={lastTx.transactionId}
           invoiceNumber={lastTx.invoiceNumber}
           total={lastTx.total}
           change={lastTx.change}
@@ -4569,6 +4759,18 @@ export default function PosPage() {
           items={lastTx.items}
           payments={lastTx.payments}
           supplierAlerts={lastTx.supplierAlerts}
+          onPaymentMethodChanged={({ method: nextMethod, change: nextChange, payments: nextPayments }) => {
+            setLastTx((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    method: nextMethod,
+                    change: nextChange,
+                    payments: nextPayments,
+                  }
+                : prev,
+            );
+          }}
           onClose={() => setShowSuccess(false)}
         />
       )}
@@ -4903,7 +5105,15 @@ export default function PosPage() {
       <KasGerakModal
         isOpen={showKasGerak}
         initialTab={kasGerakInitialTab}
-        onClose={() => setShowKasGerak(false)}
+        initialCategory={kasGerakInitCat}
+        onClose={() => {
+          setShowKasGerak(false);
+          setKasGerakInitCat(undefined);
+          if (reopenTutupAfterKasGerakRef.current) {
+            reopenTutupAfterKasGerakRef.current = false;
+            setShowTutupConfirm(true);
+          }
+        }}
         onMovementAdded={(graceUpdate) => applyGraceUpdateToTutupResult(graceUpdate)}
       />
 

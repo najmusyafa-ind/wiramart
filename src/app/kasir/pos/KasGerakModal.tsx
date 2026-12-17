@@ -39,6 +39,7 @@ export interface GraceRecalcResult {
 interface KasGerakModalProps {
   isOpen: boolean;
   initialTab?: 'CASH_OUT' | 'CASH_IN';
+  initialCategory?: string;
   onClose: () => void;
   onMovementAdded?: (graceUpdate?: GraceRecalcResult | null) => void;
 }
@@ -62,11 +63,12 @@ const CATEGORY_LABELS: Record<string, string> = {
   SETORAN_BU_DYAH: 'Diambil Bu Dyah',
   BAYAR_SUPPLIER: 'Bayar Supplier',
   OPERASIONAL: 'Operasional',
+  BIAYA_ATK: 'Biaya ATK / Kebutuhan Toko',
   KONSUMSI_GALON: 'Operasional',
   ATK_KRESEK: 'Operasional',
   BENSIN: 'Operasional',
   UANG_TIP: 'Uang Tip',
-  TAMBAH_MODAL: 'Tukar Receh',
+  TAMBAH_MODAL: 'Tambah Modal / Tukar Receh',
 };
 
 const CATEGORIES_OUT = [
@@ -74,11 +76,12 @@ const CATEGORIES_OUT = [
   { value: 'SETORAN_PENGELOLA', label: 'Diambil Bu Dyah' },
   { value: 'BAYAR_SUPPLIER', label: 'Bayar Supplier' },
   { value: 'OPERASIONAL', label: 'Operasional' },
+  { value: 'BIAYA_ATK', label: 'Biaya ATK / Kebutuhan Toko' },
 ];
 
 const CATEGORIES_IN = [
   { value: 'UANG_TIP', label: 'Uang Tip' },
-  { value: 'TAMBAH_MODAL', label: 'Tukar Receh' },
+  { value: 'TAMBAH_MODAL', label: 'Tambah Modal / Tukar Receh' },
   { value: 'OPERASIONAL', label: 'Masuk Lainnya' },
 ];
 
@@ -120,16 +123,27 @@ async function requestKasGerakSummary(signal?: AbortSignal): Promise<FetchKasGer
   }
 }
 
+function resolveInitialCategory(tab: 'CASH_OUT' | 'CASH_IN', initialCategory?: string): string {
+  const options = tab === 'CASH_OUT' ? CATEGORIES_OUT : CATEGORIES_IN;
+  if (initialCategory && options.some((opt) => opt.value === initialCategory)) {
+    return initialCategory;
+  }
+  return options[0]?.value ?? (tab === 'CASH_OUT' ? 'BAYAR_TITIPAN' : 'UANG_TIP');
+}
+
 export default function KasGerakModal({
   isOpen,
   initialTab = 'CASH_OUT',
+  initialCategory,
   onClose,
   onMovementAdded,
 }: KasGerakModalProps) {
   if (!isOpen) return null;
   return (
     <KasLaciBody
+      key={`${initialTab}-${initialCategory ?? ''}`}
       initialTab={initialTab}
+      initialCategory={initialCategory}
       onClose={onClose}
       onMovementAdded={onMovementAdded}
     />
@@ -138,16 +152,18 @@ export default function KasGerakModal({
 
 function KasLaciBody({
   initialTab,
+  initialCategory,
   onClose,
   onMovementAdded,
 }: {
   initialTab: 'CASH_OUT' | 'CASH_IN';
+  initialCategory?: string;
   onClose: () => void;
   onMovementAdded?: (graceUpdate?: GraceRecalcResult | null) => void;
 }) {
   const [activeTab, setActiveTab] = useState<'CASH_OUT' | 'CASH_IN'>(initialTab);
-  const [category, setCategory] = useState<string>(
-    initialTab === 'CASH_OUT' ? 'BAYAR_TITIPAN' : 'UANG_TIP',
+  const [category, setCategory] = useState<string>(() =>
+    resolveInitialCategory(initialTab, initialCategory),
   );
   const [amountInput, setAmountInput] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
@@ -547,6 +563,7 @@ function KasLaciBody({
                     type="button"
                     onClick={() => setCategory(c.value)}
                     style={{
+                      gridColumn: c.value === 'BIAYA_ATK' ? '1 / -1' : undefined,
                       minHeight: 44,
                       padding: '8px 10px',
                       borderRadius: 10,
@@ -613,7 +630,11 @@ function KasLaciBody({
               <input
                 type="text"
                 className="form-input"
-                placeholder="Nama mitra / keperluan"
+                placeholder={
+                  category === 'BIAYA_ATK'
+                    ? 'Contoh: Beli pulpen, plastik kresek, lakban, tisu'
+                    : 'Nama mitra / keperluan'
+                }
                 value={notes}
                 onChange={(e) => {
                   setNotes(e.target.value);

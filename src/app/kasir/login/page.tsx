@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useId, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useState, useId, useEffect, useMemo, useCallback, useSyncExternalStore } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -8,7 +8,7 @@ import {
   LogIn, AlertCircle, User, Hash, GraduationCap, CheckCircle2,
   Clock, Calendar, UserCheck, ChevronRight, RefreshCw,
   ShoppingBag, Package, ShieldCheck, HeartHandshake, ShoppingCart, Boxes,
-  Lock, KeyRound, Eye, EyeOff
+  Lock, KeyRound, Eye, EyeOff, X
 } from 'lucide-react';
 
 type ShiftPersonnel = {
@@ -61,6 +61,14 @@ type PresensiData = {
 };
 
 type RoleOption = 'Kasir' | 'Gudang' | 'CS Pelayan' | 'Admin Shift';
+type SelfIzinCategory = 'SAKIT' | 'KULIAH' | 'ACARA' | 'LAINNYA';
+
+const SELF_IZIN_OPTIONS: ReadonlyArray<{ value: SelfIzinCategory; label: string }> = [
+  { value: 'SAKIT', label: 'Sakit' },
+  { value: 'KULIAH', label: 'Kuliah' },
+  { value: 'ACARA', label: 'Acara' },
+  { value: 'LAINNYA', label: 'Lainnya' },
+];
 
 const PIN_DIGIT_REGEX = /^\d{6,8}$/;
 
@@ -135,6 +143,8 @@ export default function KasirLoginPage() {
   const pinId = useId();
   const newPinId = useId();
   const confirmPinId = useId();
+  const izinPinId = useId();
+  const izinNotesId = useId();
 
   // Tab State: 'presensi' = Kiosk Presensi Semua Orang, 'pos' = Login Kasir POS
   const [activeTab, setActiveTab] = useState<'presensi' | 'pos'>('presensi');
@@ -172,6 +182,34 @@ export default function KasirLoginPage() {
   const [badalRole, setBadalRole] = useState<RoleOption>('Kasir');
   const [badalNote, setBadalNote] = useState('');
   const [badalSearch, setBadalSearch] = useState('');
+
+  // Modal Pengajuan Izin / Sakit Mandiri (PIN-verified)
+  const [izinPerson, setIzinPerson] = useState<ShiftPersonnel | null>(null);
+  const [izinCategory, setIzinCategory] = useState<SelfIzinCategory>('SAKIT');
+  const [izinPin, setIzinPin] = useState('');
+  const [showIzinPin, setShowIzinPin] = useState(false);
+  const [izinNotes, setIzinNotes] = useState('');
+  const [izinError, setIzinError] = useState<string | null>(null);
+  const [submittingIzin, setSubmittingIzin] = useState(false);
+
+  const closeIzinModal = useCallback(() => {
+    setIzinPerson(null);
+    setIzinPin('');
+    setShowIzinPin(false);
+    setIzinNotes('');
+    setIzinError(null);
+  }, []);
+
+  useEffect(() => {
+    if (!izinPerson) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submittingIzin) {
+        closeIzinModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [izinPerson, submittingIzin, closeIzinModal]);
 
   // Deteksi kuota peran di shift yang sedang dipilih:
   // Admin Kasir & Kasir: Maksimal 1 orang per shift (laci/otorisasi tunggal).
@@ -465,6 +503,66 @@ export default function KasirLoginPage() {
       setPresensiError('Gagal menghubungi server.');
     } finally {
       setClockingOutKey(null);
+    }
+  }
+
+  // Handle Ajukan Izin / Sakit Mandiri (verifikasi PIN wajib)
+  async function handleSubmitSelfIzin(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!izinPerson || !izinPerson.employeeId || submittingIzin) return;
+    if (!izinPerson.hasPin) {
+      setIzinError('Akun Anda belum memiliki PIN keamanan. Buat PIN terlebih dahulu atau hubungi Pengelola.');
+      return;
+    }
+
+    const cleanPin = izinPin.trim();
+    const cleanNotes = izinNotes.trim();
+    if (!PIN_DIGIT_REGEX.test(cleanPin)) {
+      setIzinError('Masukkan PIN keamanan yang terdiri dari 6 sampai 8 angka.');
+      return;
+    }
+    if (cleanNotes.length < 3) {
+      setIzinError('Isi alasan izin minimal 3 karakter.');
+      return;
+    }
+
+    setSubmittingIzin(true);
+    setIzinError(null);
+    setPresensiError(null);
+    setPresensiSuccessMsg(null);
+
+    try {
+      const res = await fetch('/api/kasir/presensi/izin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employeeId: izinPerson.employeeId,
+          scheduleId: izinPerson.scheduleId,
+          pin: cleanPin,
+          category: izinCategory,
+          notes: cleanNotes,
+        }),
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        data?: { message?: string };
+      };
+      if (!res.ok || !json.success) {
+        setIzinError(json.error ?? 'Gagal mencatat pengajuan izin.');
+        return;
+      }
+
+      const personName = izinPerson.fullName ?? 'Mahasiswa';
+      closeIzinModal();
+      setPresensiSuccessMsg(
+        json.data?.message ?? `Pengajuan izin untuk ${personName} berhasil dicatat.`,
+      );
+      await loadPresensi();
+    } catch {
+      setIzinError('Gagal menghubungi server. Periksa koneksi jaringan.');
+    } finally {
+      setSubmittingIzin(false);
     }
   }
 
@@ -1076,8 +1174,10 @@ export default function KasirLoginPage() {
                               key={rowKey}
                               style={{
                                 display: 'flex',
+                                flexWrap: 'wrap',
                                 alignItems: 'center',
                                 justifyContent: 'space-between',
+                                gap: 8,
                                 padding: '8px 10px',
                                 borderRadius: 'var(--radius-md)',
                                 backgroundColor: isAttended
@@ -1092,14 +1192,14 @@ export default function KasirLoginPage() {
                                     : '1px solid var(--color-border)',
                               }}
                             >
-                              <div>
+                              <div style={{ minWidth: 0, flex: '1 1 160px' }}>
                                 <div style={{ fontWeight: 'var(--weight-semibold)', fontSize: 'var(--text-sm)', color: 'var(--color-text)' }}>
                                   {p.fullName}
                                 </div>
-                                <div style={{ fontSize: 11, color: 'var(--color-text-muted)', display: 'flex', gap: 8 }}>
+                                <div style={{ fontSize: 11, color: 'var(--color-text-muted)', display: 'flex', flexWrap: 'wrap', gap: '2px 8px' }}>
                                   <span>NIM: {p.nim}</span>
                                   {p.attendance.notes && (
-                                    <span style={{ color: 'var(--color-primary)', fontWeight: 500 }}>
+                                    <span style={{ color: 'var(--color-primary)', fontWeight: 500, overflowWrap: 'anywhere' }}>
                                       {p.attendance.notes}
                                     </span>
                                   )}
@@ -1180,60 +1280,86 @@ export default function KasirLoginPage() {
                                   {p.attendance.status === 'TIDAK_HADIR' ? 'Tidak Hadir' : 'Izin'}
                                 </span>
                               ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedPerson(p);
-                                    setSelectedShiftGroup(s);
+                                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+                                  {totalMenit < 23 * 60 + 30 && Boolean(p.employeeId) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setIzinPerson(p);
+                                        setIzinCategory('SAKIT');
+                                        setIzinPin('');
+                                        setShowIzinPin(false);
+                                        setIzinNotes('');
+                                        setIzinError(null);
+                                        setPresensiError(null);
+                                      }}
+                                      className="btn btn-secondary"
+                                      style={{
+                                        padding: '5px 10px',
+                                        fontSize: 'var(--text-xs)',
+                                        borderRadius: 'var(--radius-md)',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      Izin / Sakit
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedPerson(p);
+                                      setSelectedShiftGroup(s);
 
-                                    // Deteksi kuota terisi di shift ini
-                                    let isKasirTaken = false;
-                                    let isAdminTaken = false;
-                                    for (const other of s.personnel) {
-                                      if (other.attendance.isAttended && other.employeeId !== p.employeeId) {
-                                        const rt = other.attendance.roleTask ?? '';
-                                        const n = other.attendance.notes ?? '';
-                                        if (rt === 'Kasir' || n.includes('Peran: Kasir')) isKasirTaken = true;
-                                        if (
-                                          rt === 'Admin Shift' ||
-                                          rt === 'Ketua Admin' ||
-                                          n.includes('Peran: Admin Shift') ||
-                                          n.includes('Peran: Ketua Admin')
-                                        ) {
-                                          isAdminTaken = true;
+                                      // Deteksi kuota terisi di shift ini
+                                      let isKasirTaken = false;
+                                      let isAdminTaken = false;
+                                      for (const other of s.personnel) {
+                                        if (other.attendance.isAttended && other.employeeId !== p.employeeId) {
+                                          const rt = other.attendance.roleTask ?? '';
+                                          const n = other.attendance.notes ?? '';
+                                          if (rt === 'Kasir' || n.includes('Peran: Kasir')) isKasirTaken = true;
+                                          if (
+                                            rt === 'Admin Shift' ||
+                                            rt === 'Ketua Admin' ||
+                                            n.includes('Peran: Admin Shift') ||
+                                            n.includes('Peran: Ketua Admin')
+                                          ) {
+                                            isAdminTaken = true;
+                                          }
                                         }
                                       }
-                                    }
 
-                                    let initialRole: RoleOption = 'CS Pelayan';
-                                    const jab = (p.defaultJabatan ?? '').toLowerCase();
+                                      let initialRole: RoleOption = 'CS Pelayan';
+                                      const jab = (p.defaultJabatan ?? '').toLowerCase();
 
-                                    if (p.orderInSlot === 1 || jab.includes('admin') || jab.includes('ketua')) {
-                                      initialRole = isAdminTaken ? 'CS Pelayan' : 'Admin Shift';
-                                    } else if (p.orderInSlot === 3 || jab.includes('gudang')) {
-                                      initialRole = 'Gudang';
-                                    } else if (p.orderInSlot === 4 || jab.includes('pelayan') || jab.includes('service') || jab.includes('cs')) {
-                                      initialRole = 'CS Pelayan';
-                                    } else if (p.orderInSlot >= 5) {
-                                      // Personel ke-5 ke atas (misal shift siang 5 orang):
-                                      // Prioritaskan CS Pelayan / Gudang (bebas multi-orang)
-                                      initialRole = jab.includes('gudang') ? 'Gudang' : 'CS Pelayan';
-                                    } else {
-                                      initialRole = isKasirTaken ? 'CS Pelayan' : 'Kasir';
-                                    }
+                                      if (p.orderInSlot === 1 || jab.includes('admin') || jab.includes('ketua')) {
+                                        initialRole = isAdminTaken ? 'CS Pelayan' : 'Admin Shift';
+                                      } else if (p.orderInSlot === 3 || jab.includes('gudang')) {
+                                        initialRole = 'Gudang';
+                                      } else if (p.orderInSlot === 4 || jab.includes('pelayan') || jab.includes('service') || jab.includes('cs')) {
+                                        initialRole = 'CS Pelayan';
+                                      } else if (p.orderInSlot >= 5) {
+                                        // Personel ke-5 ke atas (misal shift siang 5 orang):
+                                        // Prioritaskan CS Pelayan / Gudang (bebas multi-orang)
+                                        initialRole = jab.includes('gudang') ? 'Gudang' : 'CS Pelayan';
+                                      } else {
+                                        initialRole = isKasirTaken ? 'CS Pelayan' : 'Kasir';
+                                      }
 
-                                    setSelectedRole(initialRole);
-                                    setPresensiError(null);
-                                  }}
-                                  className="btn btn-primary"
-                                  style={{
-                                    padding: '5px 12px',
-                                    fontSize: 'var(--text-xs)',
-                                    borderRadius: 'var(--radius-md)',
-                                  }}
-                                >
-                                  Absen Masuk
-                                </button>
+                                      setSelectedRole(initialRole);
+                                      setPresensiError(null);
+                                    }}
+                                    className="btn btn-primary"
+                                    style={{
+                                      padding: '5px 12px',
+                                      fontSize: 'var(--text-xs)',
+                                      borderRadius: 'var(--radius-md)',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    Absen Masuk
+                                  </button>
+                                </div>
                               )}
                             </div>
                           );
@@ -1620,6 +1746,283 @@ export default function KasirLoginPage() {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* ─── MODAL AJUKAN IZIN / SAKIT MANDIRI (PIN-VERIFIED) ─── */}
+        {izinPerson && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="self-izin-modal-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !submittingIzin) {
+                closeIzinModal();
+              }
+            }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.55)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 9999,
+              padding: 'var(--space-4)',
+              backdropFilter: 'blur(4px)',
+            }}
+          >
+            <form
+              onSubmit={handleSubmitSelfIzin}
+              className="card"
+              style={{
+                maxWidth: 400,
+                width: '100%',
+                maxHeight: '90dvh',
+                overflowY: 'auto',
+                backgroundColor: 'white',
+                borderRadius: 'var(--radius-xl)',
+                padding: 'var(--space-5)',
+                boxShadow: 'var(--shadow-xl)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                <div>
+                  <h2
+                    id="self-izin-modal-title"
+                    style={{ fontSize: 'var(--text-base)', fontWeight: 'var(--weight-bold)', margin: '0 0 4px' }}
+                  >
+                    Ajukan Izin / Sakit
+                  </h2>
+                  <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', margin: 0 }}>
+                    {izinPerson.fullName} (NIM: {izinPerson.nim})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeIzinModal}
+                  disabled={submittingIzin}
+                  aria-label="Tutup modal izin"
+                  style={{
+                    minWidth: 40,
+                    minHeight: 40,
+                    margin: '-6px -8px 0 0',
+                    borderRadius: 'var(--radius-md)',
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--color-text-muted)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: submittingIzin ? 'not-allowed' : 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+
+              {!izinPerson.hasPin && (
+                <div
+                  role="alert"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    backgroundColor: 'hsl(38 95% 95%)',
+                    border: '1px solid hsl(38 80% 70%)',
+                    color: 'hsl(32 88% 24%)',
+                    fontSize: 'var(--text-xs)',
+                    lineHeight: 1.45,
+                    fontWeight: 600,
+                  }}
+                >
+                  <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>
+                    Akun Anda belum memiliki PIN keamanan. Buat PIN terlebih dahulu di tab Login Kasir (POS) atau hubungi Pengelola untuk mencatat izin.
+                  </span>
+                </div>
+              )}
+
+              {izinError && (
+                <div
+                  role="alert"
+                  style={{
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    border: '1px solid rgba(239, 68, 68, 0.3)',
+                    color: '#dc2626',
+                    padding: '8px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    fontSize: 'var(--text-xs)',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 6,
+                    fontWeight: 600,
+                  }}
+                >
+                  <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>{izinError}</span>
+                </div>
+              )}
+
+              <div>
+                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', marginBottom: 6 }}>
+                  Kategori Izin
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  {SELF_IZIN_OPTIONS.map((opt) => {
+                    const active = izinCategory === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={!izinPerson.hasPin || submittingIzin}
+                        onClick={() => setIzinCategory(opt.value)}
+                        aria-pressed={active}
+                        style={{
+                          minHeight: 44,
+                          padding: '8px 10px',
+                          borderRadius: 'var(--radius-md)',
+                          border: active ? '2px solid var(--color-primary)' : '1px solid var(--color-border)',
+                          backgroundColor: active ? 'var(--color-primary-light)' : 'white',
+                          color: active ? 'var(--color-primary)' : 'var(--color-text)',
+                          fontSize: 'var(--text-xs)',
+                          fontWeight: 700,
+                          cursor: !izinPerson.hasPin || submittingIzin ? 'not-allowed' : 'pointer',
+                          opacity: !izinPerson.hasPin ? 0.6 : 1,
+                          transition: 'border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms cubic-bezier(0.16, 1, 0.3, 1)',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor={izinPinId}
+                  style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', display: 'block', marginBottom: 4 }}
+                >
+                  PIN Keamanan (6–8 Angka) <span className="required" aria-hidden="true">*</span>
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <Lock
+                    size={15}
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      left: 'var(--space-3)',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      color: 'var(--color-text-muted)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                  <input
+                    id={izinPinId}
+                    name="self_izin_pin_no_autofill"
+                    type={showIzinPin ? 'text' : 'password'}
+                    inputMode="numeric"
+                    maxLength={8}
+                    autoComplete="off"
+                    className="form-input"
+                    placeholder="Masukkan 6–8 digit PIN"
+                    value={izinPin}
+                    onChange={(e) => {
+                      setIzinPin(sanitizePinInput(e.target.value));
+                      if (izinError) setIzinError(null);
+                    }}
+                    disabled={!izinPerson.hasPin || submittingIzin}
+                    required
+                    style={{
+                      minHeight: 44,
+                      paddingLeft: 'calc(var(--space-3) + 15px + var(--space-2))',
+                      paddingRight: 46,
+                      fontFamily: 'var(--font-mono)',
+                      letterSpacing: showIzinPin ? '0.15em' : '0.25em',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowIzinPin((prev) => !prev)}
+                    aria-label={showIzinPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
+                    disabled={!izinPerson.hasPin || submittingIzin}
+                    style={{
+                      position: 'absolute',
+                      right: 4,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--color-text-muted)',
+                      cursor: !izinPerson.hasPin || submittingIzin ? 'not-allowed' : 'pointer',
+                      minWidth: 40,
+                      minHeight: 40,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {showIzinPin ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor={izinNotesId}
+                  style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', display: 'block', marginBottom: 4 }}
+                >
+                  Alasan Izin <span className="required" aria-hidden="true">*</span>
+                </label>
+                <input
+                  id={izinNotesId}
+                  type="text"
+                  className="form-input"
+                  placeholder="Contoh: Demam sejak pagi / Ada praktikum pengganti"
+                  value={izinNotes}
+                  onChange={(e) => {
+                    setIzinNotes(e.target.value);
+                    if (izinError) setIzinError(null);
+                  }}
+                  minLength={3}
+                  maxLength={200}
+                  disabled={!izinPerson.hasPin || submittingIzin}
+                  required
+                  style={{ minHeight: 44, fontSize: 'var(--text-sm)' }}
+                />
+                <div style={{ fontSize: 10, color: 'var(--color-text-muted)', marginTop: 3 }}>
+                  Wajib diisi 3–200 karakter ({izinNotes.trim().length}/200).
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
+                <button
+                  type="button"
+                  onClick={closeIzinModal}
+                  className="btn btn-secondary"
+                  style={{ flex: 1, minHeight: 44, fontSize: 'var(--text-xs)' }}
+                  disabled={submittingIzin}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  style={{ flex: 2, minHeight: 44, fontSize: 'var(--text-xs)', fontWeight: 700 }}
+                  disabled={!izinPerson.hasPin || submittingIzin}
+                >
+                  {submittingIzin ? 'Menyimpan...' : 'Kirim Izin'}
+                </button>
+              </div>
+            </form>
           </div>
         )}
 

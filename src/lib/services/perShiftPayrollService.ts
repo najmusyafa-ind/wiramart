@@ -195,6 +195,7 @@ export interface PerShiftPayrollReport {
     omzet: number;
     labaKotor: number;
     biayaOperasional: number;
+    biayaAtkToko: number;
     labaOperasionalBersih: number;
     poolGaji: number;
     tunjanganKetua: number;
@@ -356,6 +357,7 @@ export async function computePerShiftPayrollReport(
         omzet: fs.omzet,
         labaKotor: fs.labaKotor,
         biayaOperasional: fs.biayaOperasional,
+        biayaAtkToko: fs.biayaAtkToko,
         labaOperasionalBersih,
         poolGaji: poolHakMahasiswa,
         tunjanganKetua: 0,
@@ -1232,6 +1234,7 @@ export async function computePerShiftPayrollReport(
       omzet: fs.omzet,
       labaKotor: fs.labaKotor,
       biayaOperasional: fs.biayaOperasional,
+      biayaAtkToko: fs.biayaAtkToko,
       labaOperasionalBersih,
       poolGaji: poolHakMahasiswa,
       tunjanganKetua: 0,

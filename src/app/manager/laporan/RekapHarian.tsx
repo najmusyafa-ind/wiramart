@@ -13,7 +13,7 @@ type Props = {
   labaLengkap: boolean;
 };
 
-type Totals = Omit<DailyRowUi, 'date'>;
+type Totals = Omit<DailyRowUi, 'date' | 'biayaAtkToko'> & { biayaAtkToko: number };
 
 function sumRows(rows: readonly DailyRowUi[]): Totals {
   return rows.reduce<Totals>(
@@ -28,11 +28,12 @@ function sumRows(rows: readonly DailyRowUi[]): Totals {
       alokasiGajiKaryawan: acc.alokasiGajiKaryawan + (r.alokasiGajiKaryawan ?? Math.round(r.labaKotor * 0.5)),
       omzetTanpaHpp: acc.omzetTanpaHpp + r.omzetTanpaHpp,
       biayaOperasional: acc.biayaOperasional + r.biayaOperasional,
+      biayaAtkToko: acc.biayaAtkToko + (r.biayaAtkToko ?? 0),
       labaBersih: acc.labaBersih + r.labaBersih,
     }),
     {
       txCount: 0, voidCount: 0, omzet: 0, omzetCash: 0, omzetQris: 0, hppTerjual: 0,
-      labaKotor: 0, alokasiGajiKaryawan: 0, omzetTanpaHpp: 0, biayaOperasional: 0, labaBersih: 0,
+      labaKotor: 0, alokasiGajiKaryawan: 0, omzetTanpaHpp: 0, biayaOperasional: 0, biayaAtkToko: 0, labaBersih: 0,
     },
   );
 }
@@ -81,6 +82,7 @@ export default function RekapHarian({ rows, labaLengkap }: Props) {
           value: (r) => r.alokasiGajiKaryawan ?? Math.round(r.labaKotor * 0.5),
         },
         { header: 'Biaya Operasional', key: 'biayaOperasional', width: 18, format: 'currency', aggregate: 'sum', value: (r) => r.biayaOperasional },
+        { header: 'Beban ATK Kasir (100% Wiramart)', key: 'biayaAtkToko', width: 24, format: 'currency', aggregate: 'sum', value: (r) => r.biayaAtkToko ?? 0 },
         { header: 'Laba Bersih Toko 50%', key: 'labaBersih', width: 22, format: 'currency', aggregate: 'sum', value: (r) => r.labaBersih },
       ],
     });
@@ -186,7 +188,12 @@ export default function RekapHarian({ rows, labaLengkap }: Props) {
                         className="text-right"
                         style={{ color: profitColor(r.labaBersih), fontWeight: 'var(--weight-bold)' }}
                       >
-                        {formatRupiah(r.labaBersih)}
+                        <div>{formatRupiah(r.labaBersih)}</div>
+                        {(r.biayaAtkToko ?? 0) > 0 && (
+                          <div style={{ fontSize: '0.68rem', fontWeight: 500, color: 'hsl(0 72% 42%)' }}>
+                            Beban ATK Kasir: -{formatRupiah(r.biayaAtkToko ?? 0)}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -209,7 +216,12 @@ export default function RekapHarian({ rows, labaLengkap }: Props) {
                   </td>
                   <td className="text-right" style={{ padding: 'var(--space-3) var(--space-4)' }}>{formatRupiah(totals.biayaOperasional)}</td>
                   <td className="text-right" style={{ padding: 'var(--space-3) var(--space-4)', color: profitColor(totals.labaBersih) }}>
-                    {formatRupiah(totals.labaBersih)}
+                    <div>{formatRupiah(totals.labaBersih)}</div>
+                    {totals.biayaAtkToko > 0 && (
+                      <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'hsl(0 72% 42%)' }}>
+                        Beban ATK Kasir: -{formatRupiah(totals.biayaAtkToko)}
+                      </div>
+                    )}
                   </td>
                 </tr>
               </tfoot>
@@ -238,6 +250,11 @@ export default function RekapHarian({ rows, labaLengkap }: Props) {
                       <div style={{ fontSize: '0.72rem', fontWeight: 700, color: profitColor(r.labaBersih), fontVariantNumeric: 'tabular-nums' }}>
                         Toko {formatRupiah(r.labaBersih)}
                       </div>
+                      {(r.biayaAtkToko ?? 0) > 0 && (
+                        <div style={{ fontSize: '0.66rem', fontWeight: 600, color: 'hsl(0 72% 42%)', fontVariantNumeric: 'tabular-nums' }}>
+                          Beban ATK Kasir: -{formatRupiah(r.biayaAtkToko ?? 0)}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="rep-mcard__grid">
@@ -272,6 +289,11 @@ export default function RekapHarian({ rows, labaLengkap }: Props) {
                   <div style={{ fontSize: '0.72rem', fontWeight: 800, color: profitColor(totals.labaBersih) }}>
                     Toko {formatRupiah(totals.labaBersih)}
                   </div>
+                  {totals.biayaAtkToko > 0 && (
+                    <div style={{ fontSize: '0.66rem', fontWeight: 600, color: 'hsl(0 72% 42%)', fontVariantNumeric: 'tabular-nums' }}>
+                      Beban ATK Kasir: -{formatRupiah(totals.biayaAtkToko)}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -292,6 +314,9 @@ export default function RekapHarian({ rows, labaLengkap }: Props) {
               },
               { label: '50% Mahasiswa', value: formatRupiah(selectedTotals.alokasiGajiKaryawan), tone: 'primary' },
               { label: 'Biaya', value: formatRupiah(selectedTotals.biayaOperasional), tone: 'warning' },
+              ...(selectedTotals.biayaAtkToko > 0
+                ? [{ label: 'ATK Kasir', value: `-${formatRupiah(selectedTotals.biayaAtkToko)}`, tone: 'danger' as const }]
+                : []),
               {
                 label: '50% Wiramart',
                 value: formatRupiah(selectedTotals.labaBersih),

@@ -267,7 +267,17 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       { label: 'Total Biaya Operasional + Biaya Paten', val: s.biayaOperasional, note: 'Biaya operasional & alokasi paten bulanan' },
       { label: 'LABA BERSIH OPERASIONAL', val: { formula: 'MAX(0,F10-F11)', result: labaOperasionalBersih }, note: 'Laba kotor dikurangi total biaya operasional', highlight: true },
       { label: 'HAK BAGI HASIL MAHASISWA (50%)', val: s.alokasiGajiKaryawan, note: 'Alokasi kompensasi mahasiswa pengelola shift', highlight: true },
-      { label: 'HAK KAS TOKO WIRAMART (50%)', val: s.labaBersih, note: 'Kas modal pengembangan unit usaha Wiramart', highlight: true },
+      ...(s.biayaAtkToko > 0
+        ? [{ label: 'Beban ATK / Kebutuhan Toko Kasir (100% Wiramart)', val: s.biayaAtkToko, note: 'Kas keluar BIAYA_ATK shift — 100% beban laba toko, 0% potong bagi hasil 50:50' }]
+        : []),
+      {
+        label: 'HAK KAS TOKO WIRAMART (50%)',
+        val: s.labaBersih,
+        note: s.biayaAtkToko > 0
+          ? 'Laba Kotor - Biaya Operasional - Alokasi Bagi Hasil - Biaya ATK Kasir (100% Wiramart)'
+          : 'Kas modal pengembangan unit usaha Wiramart',
+        highlight: true,
+      },
     ];
 
     let curRow = 6;
@@ -438,6 +448,18 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       }
       totDailyRow.getCell(2).alignment = { horizontal: 'left', vertical: 'middle' };
       curRow++;
+
+      if (s.biayaAtkToko > 0) {
+        ws.mergeCells(`B${curRow}:L${curRow}`);
+        const atkNoteCell = ws.getCell(`B${curRow}`);
+        atkNoteCell.value = sanitizeExcelText(
+          `Catatan Rekonsiliasi: Kolom Hak Wiramart 50% sudah dikurangi Beban ATK Kasir (100% Wiramart) sebesar Rp ${Math.round(s.biayaAtkToko).toLocaleString('id-ID')} (0% memotong Hak Mahasiswa 50%).`,
+        );
+        atkNoteCell.font = { name: 'Calibri', italic: true, size: 9, color: { argb: SERVER_EXCEL_COLOR.SUBTITLE_TEXT } };
+        atkNoteCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+        ws.getRow(curRow).height = 20;
+        curRow++;
+      }
     }
 
     // ── SECTION 3: AUDIT LACI & REKAP KAS SHIFT KASIR ──────────

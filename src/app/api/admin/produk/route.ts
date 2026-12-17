@@ -17,6 +17,7 @@ import {
 import { eq, and, isNull, or, ilike, sql } from 'drizzle-orm';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { getTodayWib, getOffsetDateWib } from '@/lib/utils/helpers';
+import { canCategoryBePerishable } from '@/lib/utils/expiryPolicy';
 import { getLowStockThreshold } from '@/lib/services/operationalSettingsService';
 import { sweepExpiredPerishableProducts } from '@/lib/services/perishableSweepService';
 
@@ -209,12 +210,19 @@ export async function POST(req: NextRequest) {
 
   // Cek kategori valid
   const [cat] = await db
-    .select({ id: categories.id })
+    .select({ id: categories.id, name: categories.name })
     .from(categories)
     .where(and(eq(categories.id, categoryId), isNull(categories.deletedAt)))
     .limit(1);
 
   if (!cat) return apiError('Kategori tidak valid', 400);
+
+  if (isPerishable && !canCategoryBePerishable(cat.name)) {
+    return apiError(
+      'Kategori non-makanan tidak dapat ditandai sebagai Makanan Harian (Perishable).',
+      400,
+    );
+  }
 
   // Guard Anti-Duplikat Case-Insensitive (mencegah "ayam geprek" vs "Ayam Geprek")
   const normalizedName = name.trim().toLowerCase();
