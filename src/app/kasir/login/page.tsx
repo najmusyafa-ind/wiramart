@@ -1388,7 +1388,16 @@ export default function KasirLoginPage() {
                       const activeGroup = presensiData.shifts.find((sh) => sh.isCurrent) ?? presensiData.shifts[0];
                       setBadalScheduleId(activeGroup?.defaultScheduleId ?? activeGroup?.personnel[0]?.scheduleId ?? '');
                       setBadalEmployeeId('');
-                      setBadalRole('Kasir');
+                      let kTaken = false;
+                      let aTaken = false;
+                      for (const other of activeGroup?.personnel ?? []) {
+                        if (!other.attendance.isAttended) continue;
+                        const rt = other.attendance.roleTask ?? '';
+                        const n = other.attendance.notes ?? '';
+                        if (rt === 'Kasir' || n.includes('Peran: Kasir')) kTaken = true;
+                        if (rt === 'Admin Shift' || rt === 'Ketua Admin' || n.includes('Peran: Admin Shift') || n.includes('Peran: Ketua Admin')) aTaken = true;
+                      }
+                      setBadalRole(!kTaken ? 'Kasir' : !aTaken ? 'Admin Shift' : 'Gudang');
                       setBadalNote('');
                       setBadalSearch('');
                       setPresensiError(null);
@@ -1451,9 +1460,56 @@ export default function KasirLoginPage() {
         )}
 
         {/* ─── MODAL ABSEN PENGGANTI / BADAL ─── */}
-        {showBadalModal && presensiData && (
+        {showBadalModal && presensiData && (() => {
+          const badalShiftGroup = presensiData.shifts.find(
+            (sh) => (sh.defaultScheduleId ?? sh.personnel[0]?.scheduleId ?? '') === badalScheduleId,
+          );
+          let badalKasirOccupant: string | null = null;
+          let badalAdminOccupant: string | null = null;
+          if (badalShiftGroup) {
+            for (const other of badalShiftGroup.personnel) {
+              if (!other.attendance.isAttended) continue;
+              const rt = other.attendance.roleTask ?? '';
+              const n = other.attendance.notes ?? '';
+              if (rt === 'Kasir' || n.includes('Peran: Kasir')) {
+                badalKasirOccupant = other.fullName ?? 'rekan lain';
+              }
+              if (
+                rt === 'Admin Shift' ||
+                rt === 'Ketua Admin' ||
+                n.includes('Peran: Admin Shift') ||
+                n.includes('Peran: Ketua Admin')
+              ) {
+                badalAdminOccupant = other.fullName ?? 'rekan lain';
+              }
+            }
+          }
+          const pickDefaultBadalRole = (schedId: string): RoleOption => {
+            const grp = presensiData.shifts.find(
+              (sh) => (sh.defaultScheduleId ?? sh.personnel[0]?.scheduleId ?? '') === schedId,
+            );
+            let kTaken = false;
+            let aTaken = false;
+            for (const other of grp?.personnel ?? []) {
+              if (!other.attendance.isAttended) continue;
+              const rt = other.attendance.roleTask ?? '';
+              const n = other.attendance.notes ?? '';
+              if (rt === 'Kasir' || n.includes('Peran: Kasir')) kTaken = true;
+              if (rt === 'Admin Shift' || rt === 'Ketua Admin' || n.includes('Peran: Admin Shift') || n.includes('Peran: Ketua Admin')) aTaken = true;
+            }
+            if (!kTaken) return 'Kasir';
+            if (!aTaken) return 'Admin Shift';
+            return 'Gudang';
+          };
+
+          return (
           <div
-            onClick={(e) => e.target === e.currentTarget && setShowBadalModal(false)}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !submittingPresensi) {
+                setShowBadalModal(false);
+                setPresensiError(null);
+              }
+            }}
             style={{
               position: 'fixed',
               inset: 0,
@@ -1472,6 +1528,8 @@ export default function KasirLoginPage() {
               style={{
                 maxWidth: 400,
                 width: '100%',
+                maxHeight: '90dvh',
+                overflowY: 'auto',
                 backgroundColor: 'white',
                 borderRadius: 16,
                 padding: 20,
@@ -1482,12 +1540,37 @@ export default function KasirLoginPage() {
             >
               <h2 style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>Absen Pengganti</h2>
 
+              {presensiError && (
+                <div
+                  role="alert"
+                  style={{
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    border: '1px solid rgba(239, 68, 68, 0.3)',
+                    color: '#dc2626',
+                    padding: '8px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    fontSize: 'var(--text-xs)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                  <span>{presensiError}</span>
+                </div>
+              )}
+
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>Sesi Shift</label>
                 <select
                   className="form-input"
                   value={badalScheduleId}
-                  onChange={(e) => setBadalScheduleId(e.target.value)}
+                  onChange={(e) => {
+                    const nextSchedId = e.target.value;
+                    setBadalScheduleId(nextSchedId);
+                    setBadalRole(pickDefaultBadalRole(nextSchedId));
+                    setPresensiError(null);
+                  }}
                   required
                   style={{ width: '100%', minHeight: 42 }}
                 >
@@ -1512,7 +1595,10 @@ export default function KasirLoginPage() {
                 <select
                   className="form-input"
                   value={badalEmployeeId}
-                  onChange={(e) => setBadalEmployeeId(e.target.value)}
+                  onChange={(e) => {
+                    setBadalEmployeeId(e.target.value);
+                    setPresensiError(null);
+                  }}
                   required
                   style={{ width: '100%', minHeight: 42 }}
                 >
@@ -1535,13 +1621,20 @@ export default function KasirLoginPage() {
                 <select
                   className="form-input"
                   value={badalRole}
-                  onChange={(e) => setBadalRole(e.target.value as RoleOption)}
+                  onChange={(e) => {
+                    setBadalRole(e.target.value as RoleOption);
+                    setPresensiError(null);
+                  }}
                   style={{ width: '100%', minHeight: 42 }}
                 >
-                  <option value="Kasir">Kasir</option>
-                  <option value="Admin Shift">Admin Shift</option>
-                  <option value="Gudang">Gudang</option>
-                  <option value="CS Pelayan">CS Pelayan</option>
+                  <option value="Kasir" disabled={Boolean(badalKasirOccupant)}>
+                    {badalKasirOccupant ? `Kasir (Sudah terisi: ${badalKasirOccupant})` : 'Kasir (Maks. 1 orang)'}
+                  </option>
+                  <option value="Admin Shift" disabled={Boolean(badalAdminOccupant)}>
+                    {badalAdminOccupant ? `Admin Shift (Sudah terisi: ${badalAdminOccupant})` : 'Admin Shift (Maks. 1 orang)'}
+                  </option>
+                  <option value="Gudang">Gudang (Bisa &gt; 1 orang)</option>
+                  <option value="CS Pelayan">CS Pelayan (Bisa &gt; 1 orang)</option>
                 </select>
               </div>
 
@@ -1558,16 +1651,26 @@ export default function KasirLoginPage() {
               </div>
 
               <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                <button type="button" onClick={() => setShowBadalModal(false)} className="btn btn-secondary" style={{ flex: 1, minHeight: 42 }} disabled={submittingPresensi}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowBadalModal(false);
+                    setPresensiError(null);
+                  }}
+                  className="btn btn-secondary"
+                  style={{ flex: 1, minHeight: 44 }}
+                  disabled={submittingPresensi}
+                >
                   Batal
                 </button>
-                <button type="submit" className="btn btn-primary" style={{ flex: 2, minHeight: 42, fontWeight: 700 }} disabled={submittingPresensi}>
+                <button type="submit" className="btn btn-primary" style={{ flex: 2, minHeight: 44, fontWeight: 700 }} disabled={submittingPresensi}>
                   {submittingPresensi ? 'Menyimpan...' : 'Catat Hadir'}
                 </button>
               </div>
             </form>
           </div>
-        )}
+          );
+        })()}
 
         {/* ─── MODAL INLINE PILIH PERAN PRESENSI ─── */}
         {selectedPerson && (
