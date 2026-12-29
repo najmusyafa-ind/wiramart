@@ -132,9 +132,9 @@ export type CreateStockReceiveDraftInput = z.infer<typeof CreateStockReceiveDraf
 
 // ── HELPER: Menentukan Expiry Class FEFO ────────────────────────
 
-export function computeExpiryClass(expiryDateStr: string | null | undefined): ExpiryClass {
+export function computeExpiryClass(expiryDateStr: string | null | undefined, now = new Date()): ExpiryClass {
   if (!expiryDateStr) return 'PANJANG';
-  const todayStr = getTodayWib();
+  const todayStr = getTodayWib(now);
   const today = new Date(`${todayStr}T00:00:00Z`);
   const exp = new Date(`${expiryDateStr}T00:00:00Z`);
   const diffTime = exp.getTime() - today.getTime();

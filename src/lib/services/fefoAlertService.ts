@@ -17,13 +17,14 @@ import {
   employees,
   auditLogs,
 } from '@/lib/db/schema';
-import { eq, and, gt, lt, lte, isNull, desc, asc, count, or, ilike, inArray, notInArray } from 'drizzle-orm';
+import { eq, and, gt, lt, lte, isNull, desc, asc, count, or, ilike, inArray, notInArray, sql } from 'drizzle-orm';
 import {
   AppError,
   getTodayWib,
   getOffsetDateWib,
   computeFefoDiscountedPrice,
 } from '@/lib/utils/helpers';
+import { computeExpiryClass } from '@/lib/services/stockReceiveService';
 
 // ── TIPE DOMAIN STATUS & ENUMS ─────────────────────────────────
 
@@ -55,17 +56,49 @@ export const SubmitConditionReportSchema = z.object({
     .nullable(),
 });
 
+export function isValidCalendarDate(
+  dateStr: string,
+  opts?: { minYear?: number; maxYear?: number },
+): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (opts?.minYear !== undefined && y < opts.minYear) return false;
+  if (opts?.maxYear !== undefined && y > opts.maxYear) return false;
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 export const ManagerDecisionSchema = z
   .object({
     decision: z.enum(['DISCOUNT', 'DISPLAY_FRONT', 'DESTROY', 'RETURN_SUPPLIER', 'HOLD']),
     approvedDiscountPct: z.number().min(1, 'Diskon minimal 1%').max(100, 'Diskon maksimal 100%').optional(),
-    managerNote: z.string().trim().max(500, 'Catatan manager maksimal 500 karakter').optional().nullable(),
+    managerNote: z.string().trim().max(500, 'Catatan pengelola maksimal 500 karakter').optional().nullable(),
+    executeImmediately: z.boolean().optional().default(false),
+    executedQty: z.number().int('Jumlah unit harus bilangan bulat').min(1, 'Jumlah unit minimal 1').optional(),
+    remainingExpiryDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal kedaluwarsa harus YYYY-MM-DD')
+      .refine(isValidCalendarDate, 'Tanggal kedaluwarsa sisa stok tidak valid')
+      .optional()
+      .nullable(),
+    executionNote: z.string().trim().max(500, 'Catatan pelaksanaan maksimal 500 karakter').optional().nullable(),
   })
   .refine(
     (data) => data.decision !== 'DISCOUNT' || (data.approvedDiscountPct !== undefined && data.approvedDiscountPct > 0),
     {
-      message: 'Persentase diskon wajib diisi jika keputusan adalah DISCOUNT (Obral Darurat)',
+      message: 'Persentase diskon wajib diisi jika keputusan adalah Diskon Cepat',
       path: ['approvedDiscountPct'],
+    },
+  )
+  .refine(
+    (data) =>
+      !data.executeImmediately ||
+      data.decision === 'DESTROY' ||
+      data.decision === 'RETURN_SUPPLIER',
+    {
+      message: 'Pelaksanaan langsung hanya berlaku untuk keputusan Musnahkan atau Retur ke Pemasok.',
+      path: ['executeImmediately'],
     },
   );
 
@@ -75,11 +108,18 @@ export const ExecuteConditionReportSchema = z.object({
     .trim()
     .min(5, 'Catatan pelaksanaan di lapangan minimal 5 karakter')
     .max(500, 'Catatan pelaksanaan maksimal 500 karakter'),
+  executedQty: z.number().int('Jumlah unit harus bilangan bulat').min(1, 'Jumlah unit minimal 1').optional(),
+  remainingExpiryDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal kedaluwarsa harus YYYY-MM-DD')
+    .refine(isValidCalendarDate, 'Tanggal kedaluwarsa sisa stok tidak valid')
+    .optional()
+    .nullable(),
 });
 
 export type SubmitConditionReportInput = z.infer<typeof SubmitConditionReportSchema>;
-export type ManagerDecisionInput = z.infer<typeof ManagerDecisionSchema>;
-export type ExecuteConditionReportInput = z.infer<typeof ExecuteConditionReportSchema>;
+export type ManagerDecisionInput = z.input<typeof ManagerDecisionSchema>;
+export type ExecuteConditionReportInput = z.input<typeof ExecuteConditionReportSchema>;
 
 // ── HELPER: Hitung Hari & Klasifikasi Alert FEFO ───────────────
 
@@ -106,9 +146,9 @@ export async function scanAndGenerateFEFOAlerts(): Promise<{
   newAlerts: number;
   updatedAlerts: number;
 }> {
-  const todayStr = getTodayWib();
-  const in7Days = getOffsetDateWib(7);
   const now = new Date();
+  const todayStr = getTodayWib(now);
+  const in7Days = getOffsetDateWib(7, now);
 
   // 0A. Auto-nonaktifkan seluruh kebijakan & barcode diskon yang sudah melewati masa berlaku (validUntil < todayStr)
   const expiredPolicies = await db
@@ -140,7 +180,7 @@ export async function scanAndGenerateFEFOAlerts(): Promise<{
     .where(
       and(
         lte(stockBatches.currentQty, 0),
-        inArray(productConditionReports.status, ['ALERT_ONLY', 'SUBMITTED', 'MANAGER_REVIEW', 'APPROVED']),
+        notInArray(productConditionReports.status, ['EXECUTED', 'CLOSED']),
       ),
     )
     .limit(500);
@@ -214,60 +254,166 @@ export async function scanAndGenerateFEFOAlerts(): Promise<{
     const alertLevel = classifyAlertLevel(daysRemaining);
     const isAlreadyExpired = b.expiryDate < todayStr;
 
-    // Cek apakah batch sudah memiliki condition report
-    const [existingReport] = await db
+    // Cek apakah batch sudah memiliki laporan terbuka (selain EXECUTED dan CLOSED)
+    const [openReport] = await db
       .select({
         id: productConditionReports.id,
         status: productConditionReports.status,
         managerDecision: productConditionReports.managerDecision,
       })
       .from(productConditionReports)
-      .where(eq(productConditionReports.batchId, b.batchId))
+      .where(
+        and(
+          eq(productConditionReports.batchId, b.batchId),
+          notInArray(productConditionReports.status, ['EXECUTED', 'CLOSED']),
+        ),
+      )
       .limit(1);
 
-    if (!existingReport) {
-      // Buat alert baru status ALERT_ONLY
-      await db.insert(productConditionReports).values({
-        batchId: b.batchId,
-        alertLevel,
-        qtyAtAlert: b.currentQty,
-        daysRemainingAtAlert: daysRemaining,
-        status: 'ALERT_ONLY',
-      });
-      newAlerts++;
-    } else if (existingReport.status === 'ALERT_ONLY' || existingReport.status === 'CLOSED') {
-      // Update / buka kembali alert jika hari berkurang atau batch masuk jendela FEFO kembali
-      await db
-        .update(productConditionReports)
-        .set({
-          status: 'ALERT_ONLY',
-          alertLevel,
-          qtyAtAlert: b.currentQty,
-          daysRemainingAtAlert: daysRemaining,
-          updatedAt: now,
-        })
-        .where(eq(productConditionReports.id, existingReport.id));
-      updatedAlerts++;
-    } else if (
-      isAlreadyExpired &&
-      (existingReport.status === 'APPROVED' || existingReport.status === 'EXECUTED') &&
-      (existingReport.managerDecision === 'DISCOUNT' || existingReport.managerDecision === 'DISPLAY_FRONT')
-    ) {
-      // Jika sebelumnya disetujui DISKON/DISPLAY_FRONT tetapi kini SUDAH EXPIRED dan masih ada stok -> cabut diskon & wajib tarik/musnahkan
-      await db
-        .update(productConditionReports)
-        .set({
-          status: 'ALERT_ONLY',
+    if (openReport) {
+      if (openReport.status === 'ALERT_ONLY') {
+        await db
+          .update(productConditionReports)
+          .set({
+            alertLevel,
+            qtyAtAlert: b.currentQty,
+            daysRemainingAtAlert: daysRemaining,
+            updatedAt: now,
+          })
+          .where(eq(productConditionReports.id, openReport.id));
+        updatedAlerts++;
+      } else if (
+        isAlreadyExpired &&
+        openReport.status === 'APPROVED' &&
+        (openReport.managerDecision === 'DISCOUNT' || openReport.managerDecision === 'DISPLAY_FRONT')
+      ) {
+        // Nonaktifkan seluruh kebijakan & barcode diskon aktif pada batch yang sudah kedaluwarsa
+        const activeBatchPolicies = await db
+          .update(discountPolicies)
+          .set({ isActive: false, updatedAt: now })
+          .where(and(eq(discountPolicies.batchId, b.batchId), eq(discountPolicies.isActive, true)))
+          .returning({ id: discountPolicies.id });
+
+        if (activeBatchPolicies.length > 0) {
+          await db
+            .update(discountBarcodes)
+            .set({ isActive: false, remainingQty: 0 })
+            .where(
+              and(
+                inArray(
+                  discountBarcodes.policyId,
+                  activeBatchPolicies.map((p) => p.id),
+                ),
+                eq(discountBarcodes.isActive, true),
+              ),
+            );
+        }
+
+        await db
+          .update(productConditionReports)
+          .set({
+            status: 'ALERT_ONLY',
+            alertLevel: 'H1_KRITIS',
+            qtyAtAlert: b.currentQty,
+            daysRemainingAtAlert: daysRemaining,
+            managerDecision: null,
+            approvedDiscountPct: null,
+            managerNote:
+              '[BLOKIR OTOMATIS KEDALUWARSA] Batch melewati tanggal kedaluwarsa. Diskon dinonaktifkan otomatis; wajib ditarik dan dimusnahkan atau diretur ke pemasok.',
+            updatedAt: now,
+          })
+          .where(eq(productConditionReports.id, openReport.id));
+        updatedAlerts++;
+      }
+      continue;
+    }
+
+    // Tidak ada laporan terbuka pada batch ini
+    if (isAlreadyExpired) {
+      // Nonaktifkan seluruh kebijakan & barcode diskon aktif pada batch kedaluwarsa
+      const activeBatchPolicies = await db
+        .update(discountPolicies)
+        .set({ isActive: false, updatedAt: now })
+        .where(and(eq(discountPolicies.batchId, b.batchId), eq(discountPolicies.isActive, true)))
+        .returning({ id: discountPolicies.id });
+
+      if (activeBatchPolicies.length > 0) {
+        await db
+          .update(discountBarcodes)
+          .set({ isActive: false, remainingQty: 0 })
+          .where(
+            and(
+              inArray(
+                discountBarcodes.policyId,
+                activeBatchPolicies.map((p) => p.id),
+              ),
+              eq(discountBarcodes.isActive, true),
+            ),
+          );
+      }
+
+      const [prevExecutedPromo] = await db
+        .select({ id: productConditionReports.id })
+        .from(productConditionReports)
+        .where(
+          and(
+            eq(productConditionReports.batchId, b.batchId),
+            eq(productConditionReports.status, 'EXECUTED'),
+            inArray(productConditionReports.managerDecision, ['DISCOUNT', 'DISPLAY_FRONT']),
+          ),
+        )
+        .limit(1);
+
+      // Sisipkan laporan ALERT_ONLY baru tanpa menimpa riwayat EXECUTED (aman terhadap balapan indeks unik parsial)
+      const insertedExpiredAlert = await db
+        .insert(productConditionReports)
+        .values({
+          batchId: b.batchId,
           alertLevel: 'H1_KRITIS',
           qtyAtAlert: b.currentQty,
           daysRemainingAtAlert: daysRemaining,
-          managerDecision: null,
-          approvedDiscountPct: null,
-          managerNote: '[AUTO-BLOKIR EXPIRED] Batch melewati tanggal kedaluwarsa. Diskon dinonaktifkan otomatis; wajib tarik & musnahkan/retur.',
-          updatedAt: now,
+          status: 'ALERT_ONLY',
+          managerNote: prevExecutedPromo
+            ? '[BLOKIR OTOMATIS KEDALUWARSA] Batch melewati tanggal kedaluwarsa. Diskon dinonaktifkan otomatis; wajib ditarik dan dimusnahkan atau diretur ke pemasok.'
+            : null,
         })
-        .where(eq(productConditionReports.id, existingReport.id));
-      updatedAlerts++;
+        .onConflictDoNothing()
+        .returning({ id: productConditionReports.id });
+      if (insertedExpiredAlert.length > 0) newAlerts++;
+    } else {
+      // Cek apakah tindakan EXECUTED terakhir adalah DISKON/PAJANG DEPAN yang masih aktif sebelum kedaluwarsa
+      const [latestExecuted] = await db
+        .select({ managerDecision: productConditionReports.managerDecision })
+        .from(productConditionReports)
+        .where(
+          and(
+            eq(productConditionReports.batchId, b.batchId),
+            eq(productConditionReports.status, 'EXECUTED'),
+          ),
+        )
+        .orderBy(desc(productConditionReports.executedAt), desc(productConditionReports.createdAt))
+        .limit(1);
+
+      if (
+        latestExecuted &&
+        (latestExecuted.managerDecision === 'DISCOUNT' ||
+          latestExecuted.managerDecision === 'DISPLAY_FRONT')
+      ) {
+        continue;
+      }
+
+      const insertedAlert = await db
+        .insert(productConditionReports)
+        .values({
+          batchId: b.batchId,
+          alertLevel,
+          qtyAtAlert: b.currentQty,
+          daysRemainingAtAlert: daysRemaining,
+          status: 'ALERT_ONLY',
+        })
+        .onConflictDoNothing()
+        .returning({ id: productConditionReports.id });
+      if (insertedAlert.length > 0) newAlerts++;
     }
   }
 
@@ -310,11 +456,14 @@ export async function getConditionReports(options: {
 }) {
   const { status, alertLevel, search, page = 1, limit = 20 } = options;
   const offset = (Math.max(1, page) - 1) * limit;
-  const todayStr = getTodayWib();
+  const todayStr = getTodayWib(new Date());
 
   const conditions = [isNull(products.deletedAt), eq(products.isActive, true)];
 
-  if (status && status !== 'semua') {
+  if (status === 'PERLU_TINDAKAN') {
+    conditions.push(inArray(productConditionReports.status, ['ALERT_ONLY', 'SUBMITTED']));
+    conditions.push(gt(stockBatches.currentQty, 0));
+  } else if (status && status !== 'semua' && status !== 'ALL') {
     conditions.push(eq(productConditionReports.status, status as ConditionReportStatus));
     if (status !== 'EXECUTED' && status !== 'CLOSED') {
       conditions.push(gt(stockBatches.currentQty, 0));
@@ -362,6 +511,7 @@ export async function getConditionReports(options: {
       currentBatchQty: stockBatches.currentQty,
       alertLevel: productConditionReports.alertLevel,
       qtyAtAlert: productConditionReports.qtyAtAlert,
+      executedQty: productConditionReports.executedQty,
       expiryDate: stockBatches.expiryDate,
       daysRemainingAtAlert: productConditionReports.daysRemainingAtAlert,
       status: productConditionReports.status,
@@ -382,6 +532,8 @@ export async function getConditionReports(options: {
     .innerJoin(products, eq(stockBatches.productId, products.id))
     .where(whereClause)
     .orderBy(
+      // Prioritaskan laporan terbuka sebelum riwayat EXECUTED agar alert aktif tidak tenggelam
+      asc(sql`CASE WHEN ${productConditionReports.status} = 'EXECUTED' THEN 1 ELSE 0 END`),
       // Prioritaskan alert terparah H1 -> H3 -> H5 -> H7
       asc(stockBatches.expiryDate),
       desc(productConditionReports.createdAt),
@@ -447,7 +599,7 @@ export async function getConditionReports(options: {
 async function resolveFefoFieldActor(
   actorId: string,
   actorRole: 'employee' | 'admin' = 'employee',
-): Promise<{ id: string; fullName: string }> {
+): Promise<{ id: string | null; fullName: string }> {
   if (actorRole === 'employee') {
     const [emp] = await db
       .select({ id: employees.id, fullName: employees.fullName })
@@ -470,21 +622,12 @@ async function resolveFefoFieldActor(
     throw new AppError('FORBIDDEN', 'Akun pengelola tidak aktif.', 403);
   }
   const [matchedEmp] = await db
-    .select({ id: employees.id, fullName: employees.fullName })
+    .select({ id: employees.id })
     .from(employees)
     .where(and(eq(employees.nim, adm.nidn), isNull(employees.deletedAt)))
     .limit(1);
-  if (matchedEmp) return { id: matchedEmp.id, fullName: adm.fullName };
 
-  const [fallbackEmp] = await db
-    .select({ id: employees.id })
-    .from(employees)
-    .where(and(eq(employees.isActive, true), isNull(employees.deletedAt)))
-    .limit(1);
-  if (!fallbackEmp) {
-    throw new AppError('SERVER_ERROR', 'Tidak ada referensi petugas aktif untuk mencatat laporan FEFO.', 500);
-  }
-  return { id: fallbackEmp.id, fullName: `${adm.fullName} (Admin)` };
+  return { id: matchedEmp?.id ?? null, fullName: adm.fullName };
 }
 
 export async function submitConditionReport(
@@ -525,7 +668,8 @@ export async function submitConditionReport(
     throw new AppError('BAD_REQUEST', 'Stok batch ini sudah 0 unit sehingga tidak memerlukan pelaporan lagi.', 400);
   }
 
-  const todayStr = getTodayWib();
+  const now = new Date();
+  const todayStr = getTodayWib(now);
   const isAlreadyExpired = Boolean(batch.expiryDate && batch.expiryDate < todayStr);
   const suggestionUpper = (input.gudangSuggestion || '').trim().toUpperCase();
 
@@ -541,7 +685,7 @@ export async function submitConditionReport(
     ) {
       throw new AppError(
         'BAD_REQUEST',
-        'Batch ini SUDAH KEDALUWARSA. Barang kedaluwarsa DILARANG diusulkan diskon atau dipajang; pilih Musnahkan (DISPOSE) atau Retur Supplier (RETURN).',
+        'Batch ini sudah kedaluwarsa. Barang kedaluwarsa dilarang diusulkan diskon atau dipajang di rak depan; pilih Musnahkan atau Retur ke Pemasok.',
         400,
       );
     }
@@ -558,8 +702,8 @@ export async function submitConditionReport(
           ? input.suggestedDiscountPct.toString()
           : null,
       submittedByEmployeeId: emp.id,
-      submittedAt: new Date(),
-      updatedAt: new Date(),
+      submittedAt: now,
+      updatedAt: now,
     })
     .where(eq(productConditionReports.id, reportId))
     .returning();
@@ -568,7 +712,296 @@ export async function submitConditionReport(
 }
 
 // =============================================================
-// 4. MANAGER ONLY: Tetapkan Keputusan & Generate Barcode Diskon
+// HELPER INTERNAL TRANSAKSIONAL: Urutan Lock Deterministik & Pemusnahan / Retur Parsial
+// Urutan lock: products -> stock_batches -> product_condition_reports (anti-deadlock)
+// =============================================================
+
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function lockReportGraphInTx(tx: DbTx, reportId: string) {
+  const [meta] = await tx
+    .select({
+      reportId: productConditionReports.id,
+      batchId: productConditionReports.batchId,
+      productId: stockBatches.productId,
+    })
+    .from(productConditionReports)
+    .innerJoin(stockBatches, eq(productConditionReports.batchId, stockBatches.id))
+    .where(eq(productConditionReports.id, reportId))
+    .limit(1);
+
+  if (!meta) {
+    const [existsReport] = await tx
+      .select({ id: productConditionReports.id })
+      .from(productConditionReports)
+      .where(eq(productConditionReports.id, reportId))
+      .limit(1);
+    if (!existsReport) {
+      throw new AppError('NOT_FOUND', 'Laporan kondisi barang tidak ditemukan.', 404);
+    }
+    throw new AppError('NOT_FOUND', 'Batch terkait tidak ditemukan.', 404);
+  }
+
+  // Kunci urut deterministik: products -> stock_batches -> product_condition_reports
+  const [prod] = await tx
+    .select()
+    .from(products)
+    .where(eq(products.id, meta.productId))
+    .for('update')
+    .limit(1);
+
+  if (!prod) {
+    throw new AppError('NOT_FOUND', 'Produk terkait tidak ditemukan.', 404);
+  }
+
+  const [batch] = await tx
+    .select()
+    .from(stockBatches)
+    .where(eq(stockBatches.id, meta.batchId))
+    .for('update')
+    .limit(1);
+
+  if (!batch) {
+    throw new AppError('NOT_FOUND', 'Batch terkait tidak ditemukan.', 404);
+  }
+
+  const [report] = await tx
+    .select()
+    .from(productConditionReports)
+    .where(eq(productConditionReports.id, reportId))
+    .for('update')
+    .limit(1);
+
+  if (!report) {
+    throw new AppError('NOT_FOUND', 'Laporan kondisi barang tidak ditemukan.', 404);
+  }
+
+  return { prod, batch, report };
+}
+
+async function applyPartialDisposalInTx(
+  tx: DbTx,
+  params: {
+    reportId: string;
+    prod: typeof products.$inferSelect;
+    batch: typeof stockBatches.$inferSelect;
+    decision: 'DESTROY' | 'RETURN_SUPPLIER';
+    adjustedByAdminId: string;
+    executedByEmployeeId: string | null;
+    executorName: string;
+    executionNote: string;
+    requestedExecutedQty?: number;
+    remainingExpiryDate?: string | null;
+    now: Date;
+    todayStr: string;
+    decisionFields?: {
+      managerDecision: 'DESTROY' | 'RETURN_SUPPLIER';
+      managerNote: string | null;
+      decidedByAdminId: string;
+      decidedAt: Date;
+    };
+  },
+) {
+  const { prod, batch } = params;
+
+  if (batch.currentQty <= 0) {
+    throw new AppError(
+      'BAD_REQUEST',
+      'Stok batch ini sudah 0 unit sehingga tidak dapat diproses lagi.',
+      400,
+    );
+  }
+
+  const qtyToRemove = params.requestedExecutedQty ?? batch.currentQty;
+  if (qtyToRemove < 1 || qtyToRemove > batch.currentQty) {
+    throw new AppError(
+      'BAD_REQUEST',
+      `Jumlah unit yang diproses (${qtyToRemove}) melebihi sisa stok batch (${batch.currentQty} unit).`,
+      400,
+    );
+  }
+
+  const newBatchQty = batch.currentQty - qtyToRemove;
+  const trimmedRemainingExpiry = params.remainingExpiryDate?.trim() || null;
+  const appliedRemainingExpiry =
+    newBatchQty > 0 && trimmedRemainingExpiry ? trimmedRemainingExpiry : null;
+
+  if (appliedRemainingExpiry && appliedRemainingExpiry <= params.todayStr) {
+    throw new AppError(
+      'BAD_REQUEST',
+      'Tanggal kedaluwarsa sisa stok harus lebih baru dari hari ini.',
+      400,
+    );
+  }
+
+  const actualDeducted = Math.min(prod.stockQty, qtyToRemove);
+  const newProdQty = prod.stockQty - actualDeducted;
+  const effectiveExp = appliedRemainingExpiry || batch.expiryDate;
+  const in7DaysStr = getOffsetDateWib(7, params.now);
+
+  // Perbarui stock_batches (kurangi qty dan perbarui tanggal + kelas kedaluwarsa sisa stok bila diisi)
+  await tx
+    .update(stockBatches)
+    .set({
+      currentQty: newBatchQty,
+      ...(appliedRemainingExpiry
+        ? {
+            expiryDate: appliedRemainingExpiry,
+            expiryClass: computeExpiryClass(appliedRemainingExpiry, params.now),
+          }
+        : {}),
+      updatedAt: params.now,
+    })
+    .where(eq(stockBatches.id, batch.id));
+
+  // Sinkronkan kebijakan diskon & barcode diskon yang menempel pada batch ini
+  const batchStillExpired = Boolean(effectiveExp && effectiveExp < params.todayStr);
+  const batchNowSafeOutsideWindow = Boolean(
+    appliedRemainingExpiry && appliedRemainingExpiry > in7DaysStr,
+  );
+  if (newBatchQty === 0 || batchStillExpired || batchNowSafeOutsideWindow) {
+    const deactivatedPolicies = await tx
+      .update(discountPolicies)
+      .set({ isActive: false, updatedAt: params.now })
+      .where(and(eq(discountPolicies.batchId, batch.id), eq(discountPolicies.isActive, true)))
+      .returning({ id: discountPolicies.id });
+
+    if (deactivatedPolicies.length > 0) {
+      await tx
+        .update(discountBarcodes)
+        .set({ isActive: false, remainingQty: 0 })
+        .where(
+          and(
+            inArray(
+              discountBarcodes.policyId,
+              deactivatedPolicies.map((p) => p.id),
+            ),
+            eq(discountBarcodes.isActive, true),
+          ),
+        );
+    }
+  } else {
+    const activePolicies = await tx
+      .select({ id: discountPolicies.id })
+      .from(discountPolicies)
+      .where(and(eq(discountPolicies.batchId, batch.id), eq(discountPolicies.isActive, true)));
+
+    if (activePolicies.length > 0) {
+      const activePolicyIds = activePolicies.map((p) => p.id);
+
+      // Sinkronkan kuota allowedQty (dan validUntil jika kedaluwarsa baru lebih awal)
+      await tx
+        .update(discountPolicies)
+        .set({
+          allowedQty: sql`LEAST(${discountPolicies.allowedQty}, ${discountPolicies.soldQty} + ${newBatchQty})`,
+          ...(appliedRemainingExpiry
+            ? {
+                validUntil: sql`LEAST(${discountPolicies.validUntil}, ${appliedRemainingExpiry}::date)`,
+              }
+            : {}),
+          updatedAt: params.now,
+        })
+        .where(inArray(discountPolicies.id, activePolicyIds));
+
+      await tx
+        .update(discountBarcodes)
+        .set({
+          remainingQty: sql`LEAST(${discountBarcodes.remainingQty}, ${newBatchQty})`,
+        })
+        .where(
+          and(
+            inArray(discountBarcodes.policyId, activePolicyIds),
+            eq(discountBarcodes.isActive, true),
+          ),
+        );
+    }
+  }
+
+  // Kurangi total stok produk di products (ter-clamp aman agar tidak minus)
+  await tx
+    .update(products)
+    .set({
+      stockQty: newProdQty,
+      updatedAt: params.now,
+    })
+    .where(eq(products.id, batch.productId));
+
+  // Catat penyesuaian stok di stock_adjustments dengan Bahasa Indonesia baku
+  const actionLabel =
+    params.decision === 'DESTROY' ? 'Pemusnahan barang kedaluwarsa' : 'Retur ke pemasok';
+  const qtyDetail =
+    actualDeducted !== qtyToRemove
+      ? ` (batch berkurang ${qtyToRemove} unit, stok produk disesuaikan ${actualDeducted} unit)`
+      : ` (${qtyToRemove} unit)`;
+  const expirySuffix = appliedRemainingExpiry
+    ? ` | Tanggal kedaluwarsa sisa stok (${newBatchQty} unit) diperbarui menjadi ${appliedRemainingExpiry}`
+    : '';
+  const noteText = params.executionNote.trim();
+
+  await tx.insert(stockAdjustments).values({
+    productId: batch.productId,
+    batchId: batch.id,
+    qtyBefore: prod.stockQty,
+    qtyAfter: newProdQty,
+    qtyDiff: -actualDeducted,
+    reason: `${actionLabel}${qtyDetail} [Pelaksana: ${params.executorName}]: ${noteText}${expirySuffix}`,
+    adjustedByAdminId: params.adjustedByAdminId,
+  });
+
+  // Perbarui status laporan saat ini menjadi EXECUTED dengan qty batch fisik yang dipotong (qtyToRemove)
+  const [executedReport] = await tx
+    .update(productConditionReports)
+    .set({
+      ...(params.decisionFields
+        ? {
+            managerDecision: params.decisionFields.managerDecision,
+            approvedDiscountPct: null,
+            managerNote: params.decisionFields.managerNote,
+            decidedByAdminId: params.decisionFields.decidedByAdminId,
+            decidedAt: params.decisionFields.decidedAt,
+          }
+        : {}),
+      status: 'EXECUTED',
+      executedQty: qtyToRemove,
+      executedByEmployeeId: params.executedByEmployeeId,
+      executedAt: params.now,
+      executionNote: noteText,
+      updatedAt: params.now,
+    })
+    .where(eq(productConditionReports.id, params.reportId))
+    .returning();
+
+  // Jika masih ada sisa unit dan tanggal kedaluwarsanya masih dalam jendela <= 7 hari, buat peringatan baru
+  let reAlertReportId: string | null = null;
+  if (newBatchQty > 0 && effectiveExp && effectiveExp <= in7DaysStr) {
+    const daysRemaining = calculateDaysDifference(effectiveExp, params.todayStr);
+    const alertLevel = classifyAlertLevel(daysRemaining);
+    const insertedReAlert = await tx
+      .insert(productConditionReports)
+      .values({
+        batchId: batch.id,
+        alertLevel,
+        qtyAtAlert: newBatchQty,
+        daysRemainingAtAlert: daysRemaining,
+        status: 'ALERT_ONLY',
+      })
+      .onConflictDoNothing()
+      .returning({ id: productConditionReports.id });
+    reAlertReportId = insertedReAlert[0]?.id ?? null;
+  }
+
+  return {
+    executedReport,
+    executedQty: qtyToRemove,
+    actualDeducted,
+    newBatchQty,
+    appliedRemainingExpiry,
+    reAlertReportId,
+  };
+}
+
+// =============================================================
+// 4. PENGELOLA (ADMIN SHIFT / MANAGER): Tetapkan Keputusan & Diskon
 // =============================================================
 
 export async function decideConditionReport(
@@ -579,26 +1012,32 @@ export async function decideConditionReport(
   const input = ManagerDecisionSchema.parse(rawInput);
 
   const [manager] = await db
-    .select({ id: admins.id, role: admins.role, fullName: admins.fullName })
+    .select({ id: admins.id, nidn: admins.nidn, role: admins.role, fullName: admins.fullName })
     .from(admins)
     .where(and(eq(admins.id, managerAdminId), eq(admins.isActive, true), isNull(admins.deletedAt)))
     .limit(1);
 
   if (!manager || (manager.role !== 'MANAGER' && manager.role !== 'ADMIN_SHIFT')) {
-    throw new AppError('FORBIDDEN', 'Hanya Admin Shift atau Manager yang berwenang menetapkan keputusan FEFO.', 403);
+    throw new AppError(
+      'FORBIDDEN',
+      'Hanya Admin Shift atau Manager yang berwenang menetapkan keputusan penanganan kedaluwarsa.',
+      403,
+    );
+  }
+
+  // Pada jalur 1-langkah, tautkan employee hanya jika NIM cocok (jangan pakai karyawan acak)
+  let directExecutedByEmployeeId: string | null = null;
+  if (input.executeImmediately) {
+    const [matchedEmp] = await db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(and(eq(employees.nim, manager.nidn), isNull(employees.deletedAt)))
+      .limit(1);
+    directExecutedByEmployeeId = matchedEmp?.id ?? null;
   }
 
   return await db.transaction(async (tx) => {
-    const [report] = await tx
-      .select()
-      .from(productConditionReports)
-      .where(eq(productConditionReports.id, reportId))
-      .for('update')
-      .limit(1);
-
-    if (!report) {
-      throw new AppError('NOT_FOUND', 'Laporan kondisi FEFO tidak ditemukan.', 404);
-    }
+    const { prod, batch, report } = await lockReportGraphInTx(tx, reportId);
 
     if (report.status !== 'SUBMITTED' && report.status !== 'ALERT_ONLY') {
       throw new AppError(
@@ -608,20 +1047,72 @@ export async function decideConditionReport(
       );
     }
 
-    // Ambil data batch dulu lalu produk (3NF: productId & expiryDate berasal dari stock_batches)
-    const [batch] = await tx.select().from(stockBatches).where(eq(stockBatches.id, report.batchId)).limit(1);
-    if (!batch) {
-      throw new AppError('NOT_FOUND', 'Batch terkait tidak ditemukan.', 404);
-    }
+    const now = new Date();
+    const todayStr = getTodayWib(now);
 
-    const [prod] = await tx.select().from(products).where(eq(products.id, batch.productId)).limit(1);
-    if (!prod) {
-      throw new AppError('NOT_FOUND', 'Produk terkait tidak ditemukan.', 404);
+    // JALUR 1 LANGKAH: Setujui dan jalankan langsung (DESTROY / RETURN_SUPPLIER)
+    if (
+      input.executeImmediately &&
+      (input.decision === 'DESTROY' || input.decision === 'RETURN_SUPPLIER')
+    ) {
+      const defaultNote =
+        input.decision === 'DESTROY'
+          ? 'Pemusnahan disetujui dan dijalankan langsung oleh pengelola.'
+          : 'Retur ke pemasok disetujui dan dijalankan langsung oleh pengelola.';
+      const resolvedExecutionNote =
+        input.executionNote?.trim() || input.managerNote?.trim() || defaultNote;
+
+      const disposal = await applyPartialDisposalInTx(tx, {
+        reportId: report.id,
+        prod,
+        batch,
+        decision: input.decision,
+        adjustedByAdminId: manager.id,
+        executedByEmployeeId: directExecutedByEmployeeId,
+        executorName: manager.fullName,
+        executionNote: resolvedExecutionNote,
+        requestedExecutedQty: input.executedQty,
+        remainingExpiryDate: input.remainingExpiryDate,
+        now,
+        todayStr,
+        decisionFields: {
+          managerDecision: input.decision,
+          managerNote: input.managerNote?.trim() || null,
+          decidedByAdminId: manager.id,
+          decidedAt: now,
+        },
+      });
+
+      await tx.insert(auditLogs).values({
+        tableName: 'product_condition_reports',
+        recordId: reportId,
+        action: 'UPDATE',
+        oldValues: JSON.stringify({ status: report.status }),
+        newValues: JSON.stringify({
+          status: 'EXECUTED',
+          decision: input.decision,
+          executeImmediately: true,
+          executedQty: disposal.executedQty,
+          productStockDeducted: disposal.actualDeducted,
+          remainingBatchQty: disposal.newBatchQty,
+          remainingExpiryDate: disposal.appliedRemainingExpiry,
+        }),
+        actorType: 'ADMIN',
+        actorId: manager.id,
+      });
+
+      return {
+        report: disposal.executedReport,
+        discountPolicyId: undefined,
+        discountBarcode: undefined,
+        executedImmediately: true,
+        executedQty: disposal.executedQty,
+        remainingBatchQty: disposal.newBatchQty,
+      };
     }
 
     let createdPolicyId: string | undefined;
     let createdDiscountBarcode: string | undefined;
-    const todayStr = getTodayWib();
 
     // Blokir keputusan DISPLAY_FRONT / DISCOUNT jika batch SUDAH KEDALUWARSA
     if (
@@ -631,12 +1122,12 @@ export async function decideConditionReport(
     ) {
       throw new AppError(
         'BAD_REQUEST',
-        'Batch sudah melewati tanggal kedaluwarsa dan diblokir untuk didiskon atau dipajang. Pilih DESTROY (Musnahkan) atau RETURN_SUPPLIER (Retur).',
+        'Batch sudah melewati tanggal kedaluwarsa dan tidak dapat didiskon atau dipajang di rak depan. Pilih Musnahkan atau Retur ke Pemasok.',
         400,
       );
     }
 
-    // JIKA KEPUTUSAN ADALAH DISCOUNT (Obral Darurat FEFO)
+    // JIKA KEPUTUSAN ADALAH DISCOUNT (Diskon Cepat — batch sudah terkunci FOR UPDATE)
     if (input.decision === 'DISCOUNT' && input.approvedDiscountPct) {
       if (batch.currentQty <= 0) {
         throw new AppError(
@@ -696,8 +1187,8 @@ export async function decideConditionReport(
         approvedDiscountPct: input.approvedDiscountPct ? input.approvedDiscountPct.toString() : null,
         managerNote: input.managerNote?.trim() || null,
         decidedByAdminId: manager.id,
-        decidedAt: new Date(),
-        updatedAt: new Date(),
+        decidedAt: now,
+        updatedAt: now,
       })
       .where(eq(productConditionReports.id, reportId))
       .returning();
@@ -722,12 +1213,13 @@ export async function decideConditionReport(
       report: updatedReport,
       discountPolicyId: createdPolicyId,
       discountBarcode: createdDiscountBarcode,
+      executedImmediately: false,
     };
   });
 }
 
 // =============================================================
-// 5. GUDANG: Eksekusi Keputusan Manager di Lapangan
+// 5. GUDANG: Pelaksanaan Keputusan di Lapangan
 // =============================================================
 
 export async function executeConditionReport(
@@ -740,142 +1232,63 @@ export async function executeConditionReport(
   const emp = await resolveFefoFieldActor(actorId, actorRole);
 
   return await db.transaction(async (tx) => {
-    const [report] = await tx
-      .select()
-      .from(productConditionReports)
-      .where(eq(productConditionReports.id, reportId))
-      .for('update')
-      .limit(1);
-
-    if (!report) {
-      throw new AppError('NOT_FOUND', 'Laporan kondisi FEFO tidak ditemukan.', 404);
-    }
+    const { prod, batch, report } = await lockReportGraphInTx(tx, reportId);
 
     if (report.status !== 'APPROVED') {
       throw new AppError(
         'BAD_REQUEST',
-        `Tindakan hanya dapat dieksekusi jika keputusan Manager telah berstatus APPROVED.`,
+        'Tindakan hanya dapat dijalankan jika keputusan pengelola telah disetujui.',
         400,
       );
     }
 
-    // Guard Expired saat Eksekusi Lapangan:
-    // Jika keputusan Manager adalah DISCOUNT / DISPLAY_FRONT namun batch SUDAH EXPIRED saat hendak dieksekusi, blokir keras!
-    if (report.managerDecision === 'DISCOUNT' || report.managerDecision === 'DISPLAY_FRONT') {
-      const [checkBatch] = await tx
-        .select({ id: stockBatches.id, expiryDate: stockBatches.expiryDate })
-        .from(stockBatches)
-        .where(eq(stockBatches.id, report.batchId))
-        .limit(1);
+    const now = new Date();
+    const todayStrExec = getTodayWib(now);
 
-      const todayStrExec = getTodayWib();
-      if (checkBatch?.expiryDate && checkBatch.expiryDate < todayStrExec) {
+    // Guard Kedaluwarsa saat Pelaksanaan Lapangan (batch sudah terkunci FOR UPDATE):
+    if (report.managerDecision === 'DISCOUNT' || report.managerDecision === 'DISPLAY_FRONT') {
+      if (batch.expiryDate && batch.expiryDate < todayStrExec) {
         throw new AppError(
           'BAD_REQUEST',
-          `Batch ini telah melewati tanggal kedaluwarsa (${checkBatch.expiryDate}) sejak disetujui. Eksekusi diskon/pajang diblokir — klik Scan Radar FEFO lalu ajukan pemusnahan/retur.`,
+          `Batch ini telah melewati tanggal kedaluwarsa (${batch.expiryDate}) sejak disetujui. Pelaksanaan diskon atau pajang rak depan diblokir; klik Pindai Ulang lalu ajukan pemusnahan atau retur ke pemasok.`,
           400,
         );
       }
     }
 
-    // JIKA KEPUTUSAN ADALAH DESTROY (Pemusnahan) ATAU RETURN_SUPPLIER (Retur ke Supplier)
+    // JIKA KEPUTUSAN ADALAH DESTROY (Pemusnahan) ATAU RETURN_SUPPLIER (Retur ke Pemasok)
     if (report.managerDecision === 'DESTROY' || report.managerDecision === 'RETURN_SUPPLIER') {
-      const [batchMeta] = await tx
-        .select({ productId: stockBatches.productId })
-        .from(stockBatches)
-        .where(eq(stockBatches.id, report.batchId))
-        .limit(1);
-
-      if (batchMeta) {
-        // Kunci urut deterministik: products -> stock_batches (anti-deadlock)
-        const [prod] = await tx
-          .select({ stockQty: products.stockQty })
-          .from(products)
-          .where(eq(products.id, batchMeta.productId))
-          .for('update')
-          .limit(1);
-
-        const [batch] = await tx
-          .select()
-          .from(stockBatches)
-          .where(eq(stockBatches.id, report.batchId))
-          .for('update')
-          .limit(1);
-
-        if (batch && batch.currentQty > 0 && prod) {
-          const now = new Date();
-          const qtyToRemove = batch.currentQty;
-          const qtyBefore = prod.stockQty;
-          const actualDeducted = Math.min(qtyBefore, qtyToRemove);
-          const qtyAfter = qtyBefore - actualDeducted;
-
-          // Nolkan batch di stock_batches
-          await tx
-            .update(stockBatches)
-            .set({ currentQty: 0, updatedAt: now })
-            .where(eq(stockBatches.id, batch.id));
-
-          // Nonaktifkan seluruh kebijakan diskon & barcode diskon yang menempel pada batch ini
-          const deactivatedPolicies = await tx
-            .update(discountPolicies)
-            .set({ isActive: false, updatedAt: now })
-            .where(and(eq(discountPolicies.batchId, batch.id), eq(discountPolicies.isActive, true)))
-            .returning({ id: discountPolicies.id });
-
-          if (deactivatedPolicies.length > 0) {
-            await tx
-              .update(discountBarcodes)
-              .set({ isActive: false, remainingQty: 0 })
-              .where(
-                and(
-                  inArray(
-                    discountBarcodes.policyId,
-                    deactivatedPolicies.map((p) => p.id),
-                  ),
-                  eq(discountBarcodes.isActive, true),
-                ),
-              );
-          }
-
-          // Kurangi total stok produk di products
-          await tx
-            .update(products)
-            .set({
-              stockQty: qtyAfter,
-              updatedAt: now,
-            })
-            .where(eq(products.id, batch.productId));
-
-          if (!report.decidedByAdminId) {
-            throw new AppError('BAD_REQUEST', 'Admin pemberi keputusan tidak tercatat pada laporan ini.', 400);
-          }
-
-          const actionLabel =
-            report.managerDecision === 'DESTROY' ? 'PEMUSNAHAN FEFO' : 'RETUR SUPPLIER FEFO';
-
-          // Catat ke stock_adjustments lengkap dengan batchId FK, pelaksana gudang & alasan
-          await tx.insert(stockAdjustments).values({
-            productId: batch.productId,
-            batchId: batch.id,
-            qtyBefore,
-            qtyAfter,
-            qtyDiff: -actualDeducted,
-            reason: `${actionLabel} (${report.alertLevel}) [Pelaksana Gudang: ${emp.fullName}]: ${input.executionNote.trim()}`,
-            adjustedByAdminId: report.decidedByAdminId,
-          });
-        }
+      if (!report.decidedByAdminId) {
+        throw new AppError('BAD_REQUEST', 'Admin pemberi keputusan tidak tercatat pada laporan ini.', 400);
       }
+
+      const disposal = await applyPartialDisposalInTx(tx, {
+        reportId: report.id,
+        prod,
+        batch,
+        decision: report.managerDecision,
+        adjustedByAdminId: report.decidedByAdminId,
+        executedByEmployeeId: emp.id,
+        executorName: emp.fullName,
+        executionNote: input.executionNote.trim(),
+        requestedExecutedQty: input.executedQty,
+        remainingExpiryDate: input.remainingExpiryDate,
+        now,
+        todayStr: todayStrExec,
+      });
+
+      return disposal.executedReport;
     }
 
-    // Update Status Report ke EXECUTED
+    // Update Status Report ke EXECUTED untuk DISCOUNT / DISPLAY_FRONT / HOLD
     const [executedReport] = await tx
       .update(productConditionReports)
       .set({
         status: 'EXECUTED',
         executedByEmployeeId: emp.id,
-        executedAt: new Date(),
+        executedAt: now,
         executionNote: input.executionNote.trim(),
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .where(eq(productConditionReports.id, reportId))
       .returning();

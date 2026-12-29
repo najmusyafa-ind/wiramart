@@ -22,6 +22,7 @@ import {
   Clock,
   Barcode,
 } from 'lucide-react';
+import { getTodayWib, getOffsetDateWib } from '@/lib/utils/helpers';
 
 // ── Types ──────────────────────────────────────────────────────
 export type AlertLevel = 'H1' | 'H3' | 'H5' | 'H7';
@@ -39,6 +40,7 @@ export type ConditionReportItem = {
   currentBatchQty: number;
   alertLevel: AlertLevel;
   qtyAtAlert: number;
+  executedQty?: number | null;
   expiryDate: string;
   daysRemainingAtAlert: number;
   status: ReportStatus;
@@ -57,10 +59,6 @@ export type ConditionReportItem = {
   discountBarcode?: string | null;
   discountedPrice?: number | null;
 };
-
-function getTodayWibIso(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
-}
 
 interface FEFOActionSectionProps {
   onBadgeUpdate?: () => void;
@@ -113,8 +111,10 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
   // Modal 2: Cetak Barcode Diskon
   const [printModalItem, setPrintModalItem] = useState<ConditionReportItem | null>(null);
 
-  // Modal 3: Eksekusi Lapangan
+  // Modal 3: Pelaksanaan Lapangan
   const [executeModalItem, setExecuteModalItem] = useState<ConditionReportItem | null>(null);
+  const [executeQty, setExecuteQty] = useState<string>('');
+  const [executeRemainingExpiryDate, setExecuteRemainingExpiryDate] = useState<string>('');
   const [executionNote, setExecutionNote] = useState('');
   const [submittingExecute, setSubmittingExecute] = useState(false);
 
@@ -203,11 +203,11 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
 
     const expiredNow = Boolean(
       laporModalItem.isExpired ||
-        (laporModalItem.expiryDate && laporModalItem.expiryDate < getTodayWibIso()),
+        (laporModalItem.expiryDate && laporModalItem.expiryDate < getTodayWib()),
     );
     if (expiredNow && (gudangSuggestion === 'DISCOUNT' || gudangSuggestion === 'RELOCATE')) {
       showToast(
-        'Barang sudah kedaluwarsa. Pilih Musnahkan atau Retur ke Supplier.',
+        'Barang sudah kedaluwarsa. Pilih Musnahkan atau Retur ke Pemasok.',
         'error',
       );
       return;
@@ -219,12 +219,12 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
         physicalCondition: physicalCondition.trim(),
         gudangSuggestion:
           !expiredNow && gudangSuggestion === 'DISCOUNT'
-            ? `Usul Diskon ${suggestedDiscountPct}% Cuci Gudang`
+            ? `Usul Diskon Cepat ${suggestedDiscountPct}%`
             : !expiredNow && gudangSuggestion === 'RELOCATE'
-            ? 'Usul Pindah ke Rak Display Depan'
+            ? 'Usul Pajang di Rak Depan'
             : gudangSuggestion === 'DISPOSE'
             ? 'Usul Pemusnahan'
-            : 'Usul Retur ke Supplier',
+            : 'Usul Retur ke Pemasok',
         suggestedDiscountPct:
           !expiredNow && gudangSuggestion === 'DISCOUNT' ? suggestedDiscountPct : null,
       };
@@ -237,11 +237,11 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
 
       const json = await res.json();
       if (!res.ok || !json.success) {
-        showToast(json.error || 'Gagal mengirimkan laporan', 'error');
+        showToast(json.error || 'Gagal mengirim laporan', 'error');
         return;
       }
 
-      showToast('Laporan kondisi fisik berhasil dikirim ke Manager.', 'success');
+      showToast('Laporan kondisi fisik berhasil dikirim ke pengelola.', 'success');
       setLaporModalItem(null);
       setPhysicalCondition('');
       fetchReports(false);
@@ -253,12 +253,44 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
     }
   };
 
-  // Handle Submit Eksekusi Lapangan
+  // Handle Submit Pelaksanaan Lapangan
   const handleSubmitExecute = async () => {
     if (!executeModalItem) return;
     if (!executionNote.trim() || executionNote.trim().length < 5) {
-      showToast('Catatan eksekusi wajib diisi minimal 5 karakter.', 'error');
+      showToast('Catatan pelaksanaan wajib diisi minimal 5 karakter.', 'error');
       return;
+    }
+
+    const isDisposalDecision =
+      executeModalItem.managerDecision === 'DESTROY' ||
+      executeModalItem.managerDecision === 'RETURN_SUPPLIER';
+
+    const payload: Record<string, unknown> = {
+      executionNote: executionNote.trim(),
+    };
+
+    if (isDisposalDecision) {
+      const parsedQty = Number(executeQty);
+      if (
+        !Number.isInteger(parsedQty) ||
+        parsedQty < 1 ||
+        parsedQty > executeModalItem.currentBatchQty
+      ) {
+        showToast(
+          `Jumlah unit yang diproses harus antara 1 sampai ${executeModalItem.currentBatchQty} ${executeModalItem.productUnit}.`,
+          'error',
+        );
+        return;
+      }
+      payload.executedQty = parsedQty;
+
+      if (parsedQty < executeModalItem.currentBatchQty && executeRemainingExpiryDate.trim()) {
+        if (executeRemainingExpiryDate.trim() <= getTodayWib()) {
+          showToast('Tanggal kedaluwarsa sisa stok harus lebih baru dari hari ini.', 'error');
+          return;
+        }
+        payload.remainingExpiryDate = executeRemainingExpiryDate.trim();
+      }
     }
 
     setSubmittingExecute(true);
@@ -266,22 +298,24 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
       const res = await fetch(`/api/gudang/fefo-alerts/${executeModalItem.id}/execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ executionNote: executionNote.trim() }),
+        body: JSON.stringify(payload),
       });
 
       const json = await res.json();
       if (!res.ok || !json.success) {
-        showToast(json.error || 'Gagal menyimpan konfirmasi eksekusi', 'error');
+        showToast(json.error || 'Gagal menyimpan konfirmasi pelaksanaan', 'error');
         return;
       }
 
-      showToast('Eksekusi lapangan berhasil ditandai selesai.', 'success');
+      showToast('Pelaksanaan lapangan berhasil ditandai selesai.', 'success');
       setExecuteModalItem(null);
+      setExecuteQty('');
+      setExecuteRemainingExpiryDate('');
       setExecutionNote('');
       fetchReports(false);
       if (onBadgeUpdateRef.current) onBadgeUpdateRef.current();
     } catch {
-      showToast('Terjadi kesalahan jaringan saat konfirmasi eksekusi.', 'error');
+      showToast('Terjadi kesalahan jaringan saat konfirmasi pelaksanaan.', 'error');
     } finally {
       setSubmittingExecute(false);
     }
@@ -360,10 +394,10 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
   };
 
   const DECISION_LABELS: Record<ManagerDecision, string> = {
-    DISCOUNT: 'Diskon Obral',
-    DISPLAY_FRONT: 'Pajang Rak Depan',
+    DISCOUNT: 'Diskon Cepat',
+    DISPLAY_FRONT: 'Pajang di Rak Depan',
     DESTROY: 'Musnahkan',
-    RETURN_SUPPLIER: 'Retur ke Supplier',
+    RETURN_SUPPLIER: 'Retur ke Pemasok',
     HOLD: 'Tahan Sementara',
   };
 
@@ -432,7 +466,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
             </div>
             <p style={{ fontSize: '0.82rem', color: 'hsl(20 40% 40%)', margin: 0, maxWidth: 650, lineHeight: 1.45 }}>
               Daftar batch yang mendekati masa kedaluwarsa. Periksa kondisi fisik, ajukan saran penanganan,
-              dan cetak stiker diskon obral jika disetujui.
+              dan cetak stiker diskon cepat jika disetujui.
             </p>
           </div>
 
@@ -589,12 +623,12 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
               maxWidth: '100%',
             }}
           >
-            <option value="semua">Semua Status Progres</option>
-            <option value="ALERT_ONLY">Belum Dicek Gudang</option>
-            <option value="SUBMITTED">Menunggu Manager</option>
-            <option value="APPROVED">Disetujui Manager</option>
-            <option value="EXECUTED">Selesai Dieksekusi</option>
-            <option value="REJECTED">Ditolak Manager</option>
+            <option value="semua">Semua Status</option>
+            <option value="ALERT_ONLY">Belum Diperiksa</option>
+            <option value="SUBMITTED">Menunggu Keputusan</option>
+            <option value="APPROVED">Disetujui Pengelola</option>
+            <option value="EXECUTED">Selesai Dilaksanakan</option>
+            <option value="REJECTED">Ditolak Pengelola</option>
           </select>
         </div>
       </div>
@@ -714,19 +748,28 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                             : '#991b1b',
                       }}
                     >
-                      {item.status === 'ALERT_ONLY' && 'Belum Dicek'}
-                      {item.status === 'SUBMITTED' && 'Menunggu Persetujuan'}
+                      {item.status === 'ALERT_ONLY' && 'Belum Diperiksa'}
+                      {item.status === 'SUBMITTED' && 'Menunggu Keputusan'}
                       {item.status === 'APPROVED' && `Disetujui: ${item.managerDecision ? DECISION_LABELS[item.managerDecision] : '—'}`}
-                      {item.status === 'EXECUTED' && 'Selesai Ditangani'}
-                      {item.status === 'REJECTED' && 'Ditolak Manager'}
+                      {item.status === 'EXECUTED' && 'Selesai Dilaksanakan'}
+                      {item.status === 'REJECTED' && 'Ditolak Pengelola'}
                     </span>
                   </div>
 
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div style={{ fontSize: '0.7rem', color: '#64748b' }}>Stok Batch</div>
-                    <div style={{ fontSize: '0.9rem', fontWeight: 800, color: '#0f172a' }}>
-                      {item.currentBatchQty} {item.productUnit}
+                    <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                      {isExecuted ? 'Unit Diproses' : 'Stok Batch'}
                     </div>
+                    <div style={{ fontSize: '0.9rem', fontWeight: 800, color: '#0f172a' }}>
+                      {isExecuted
+                        ? `${item.executedQty ?? item.qtyAtAlert} ${item.productUnit}`
+                        : `${item.currentBatchQty} ${item.productUnit}`}
+                    </div>
+                    {isExecuted && item.currentBatchQty > 0 && (
+                      <div style={{ fontSize: '0.68rem', color: '#64748b' }}>
+                        Sisa: {item.currentBatchQty} {item.productUnit}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -755,7 +798,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                           marginBottom: 2,
                         }}
                       >
-                        OBRAL -{discountPct}%
+                        DISKON -{discountPct}%
                       </span>
                       <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#dc2626' }}>
                         {rp(discountedPrice)}
@@ -775,7 +818,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                       display: 'flex',
                       flexDirection: 'column',
                       gap: 4,
-                      borderLeft: '3px solid #cbd5e1',
+                      border: '1px solid #e2e8f0',
                     }}
                   >
                     {item.physicalCondition && (
@@ -786,12 +829,12 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                     )}
                     {item.managerNote && (
                       <div style={{ color: '#047857' }}>
-                        <strong>Instruksi Manager:</strong> {item.managerNote}
+                        <strong>Instruksi Pengelola:</strong> {item.managerNote}
                       </div>
                     )}
                     {item.executionNote && (
                       <div style={{ color: '#4338ca' }}>
-                        <strong>Laporan Eksekusi:</strong> {item.executionNote}
+                        <strong>Catatan Pelaksanaan:</strong> {item.executionNote}
                       </div>
                     )}
                   </div>
@@ -804,7 +847,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                     <button
                       type="button"
                       onClick={() => {
-                        const expiredNow = Boolean(item.isExpired || (item.expiryDate && item.expiryDate < getTodayWibIso()));
+                        const expiredNow = Boolean(item.isExpired || (item.expiryDate && item.expiryDate < getTodayWib()));
                         setLaporModalItem(item);
                         setPhysicalCondition(
                           expiredNow ? 'Batch sudah melewati tanggal kedaluwarsa, wajib ditarik dari rak.' : '',
@@ -821,13 +864,13 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                         minHeight: 44,
                         padding: '8px 14px',
                         fontWeight: 700,
-                        backgroundColor: item.isExpired || (item.expiryDate && item.expiryDate < getTodayWibIso()) ? '#dc2626' : '#ea580c',
-                        borderColor: item.isExpired || (item.expiryDate && item.expiryDate < getTodayWibIso()) ? '#dc2626' : '#ea580c',
+                        backgroundColor: item.isExpired || (item.expiryDate && item.expiryDate < getTodayWib()) ? '#dc2626' : '#ea580c',
+                        borderColor: item.isExpired || (item.expiryDate && item.expiryDate < getTodayWib()) ? '#dc2626' : '#ea580c',
                       }}
                     >
                       <FileText size={14} />
-                      {item.isExpired || (item.expiryDate && item.expiryDate < getTodayWibIso())
-                        ? 'Ajukan Tarik / Musnahkan (Expired)'
+                      {item.isExpired || (item.expiryDate && item.expiryDate < getTodayWib())
+                        ? 'Ajukan Tarik / Musnahkan (Kedaluwarsa)'
                         : 'Input Pemeriksaan Fisik'}
                     </button>
                   )}
@@ -856,18 +899,24 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                     </button>
                   )}
 
-                  {/* Status APPROVED: Tombol Eksekusi Lapangan */}
+                  {/* Status APPROVED: Tombol Pelaksanaan Lapangan */}
                   {item.status === 'APPROVED' && (
                     <button
                       type="button"
                       onClick={() => {
                         setExecuteModalItem(item);
+                        setExecuteQty(String(item.currentBatchQty));
+                        setExecuteRemainingExpiryDate('');
                         setExecutionNote(
                           item.managerDecision === 'DISCOUNT'
-                            ? 'Stiker diskon sudah ditempel pada kemasan fisik dan dipajang di rak obral depan.'
+                            ? 'Stiker diskon sudah ditempel pada kemasan fisik dan produk dipajang di rak depan.'
                             : item.managerDecision === 'DESTROY'
-                            ? 'Barang fisik sudah dimusnahkan dan disingkirkan dari rak display sesuai SOP.'
-                            : 'Barang fisik sudah digeser ke rak display bagian depan dekat kasir.'
+                              ? 'Barang fisik sudah ditarik dari rak dan dimusnahkan sesuai prosedur kerja.'
+                              : item.managerDecision === 'RETURN_SUPPLIER'
+                                ? 'Barang fisik sudah ditarik dari rak dan disiapkan untuk retur ke pemasok.'
+                                : item.managerDecision === 'HOLD'
+                                  ? 'Stok ditahan sementara dan dipantau kondisinya di gudang.'
+                                  : 'Barang fisik sudah dipindahkan ke rak depan dekat kasir.',
                         );
                       }}
                       className="btn btn-primary"
@@ -884,13 +933,13 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                       }}
                     >
                       <CheckCircle2 size={14} />
-                      Konfirmasi Selesai Eksekusi
+                      Konfirmasi Pelaksanaan
                     </button>
                   )}
 
                   {isExecuted && (
                     <span style={{ fontSize: '0.72rem', color: '#16a34a', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <CheckCircle2 size={13} /> Telah diselesaikan di lapangan
+                      <CheckCircle2 size={13} /> Selesai dilaksanakan ({item.executedQty ?? item.qtyAtAlert} {item.productUnit})
                     </span>
                   )}
                 </div>
@@ -961,7 +1010,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
             <div style={{ padding: '8px 12px', background: '#f8fafc', borderRadius: 8, fontSize: '0.8rem' }}>
               <div style={{ fontWeight: 700, color: '#0f172a' }}>{laporModalItem.productName}</div>
               <div style={{ color: '#64748b' }}>
-                Batch: {laporModalItem.batchCode} • ED: {laporModalItem.expiryDate} • Stok: {laporModalItem.currentBatchQty} {laporModalItem.productUnit}
+                Batch: {laporModalItem.batchCode} • Tanggal Kedaluwarsa: {laporModalItem.expiryDate} • Stok: {laporModalItem.currentBatchQty} {laporModalItem.productUnit}
               </div>
             </div>
 
@@ -972,10 +1021,10 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
               </label>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
                 {[
-                  'Kemasan utuh & kondisi bagus',
-                  'Kemasan sedikit penyok / berdebu',
-                  'Mendekati ED, kualitas rasa/aroma masih normal',
-                  'Kemasan rusak / bocor',
+                  'Kemasan utuh dan kondisi baik',
+                  'Kemasan sedikit penyok atau berdebu',
+                  'Mendekati tanggal kedaluwarsa, kualitas masih normal',
+                  'Kemasan rusak atau bocor',
                 ].map((preset) => (
                   <button
                     key={preset}
@@ -1000,7 +1049,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
               </div>
               <textarea
                 rows={3}
-                placeholder="Tuliskan catatan detail kondisi fisik barang di rak/gudang..."
+                placeholder="Tuliskan catatan detail kondisi fisik barang di rak atau gudang..."
                 value={physicalCondition}
                 onChange={(e) => setPhysicalCondition(e.target.value)}
                 style={{
@@ -1016,7 +1065,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
             </div>
 
             {/* Peringatan Keras Jika Batch Sudah Kedaluwarsa */}
-            {(laporModalItem.isExpired || (laporModalItem.expiryDate && laporModalItem.expiryDate < getTodayWibIso())) && (
+            {(laporModalItem.isExpired || (laporModalItem.expiryDate && laporModalItem.expiryDate < getTodayWib())) && (
               <div
                 role="alert"
                 style={{
@@ -1030,7 +1079,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                   lineHeight: 1.45,
                 }}
               >
-                BARANG SUDAH KEDALUWARSA (ED: {laporModalItem.expiryDate}). Dilarang didiskon atau dijual kembali! Pilih <strong>Musnahkan</strong> atau <strong>Retur ke Supplier</strong> untuk menolkan stok batch ini setelah disetujui Manager.
+                Barang sudah kedaluwarsa (Tanggal Kedaluwarsa: {laporModalItem.expiryDate}). Dilarang didiskon atau dijual kembali. Pilih <strong>Musnahkan</strong> atau <strong>Retur ke Pemasok</strong> untuk mengurangi atau menolkan stok batch ini setelah disetujui pengelola.
               </div>
             )}
 
@@ -1053,20 +1102,20 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                   fontWeight: 600,
                 }}
               >
-                {!(laporModalItem.isExpired || (laporModalItem.expiryDate && laporModalItem.expiryDate < getTodayWibIso())) && (
+                {!(laporModalItem.isExpired || (laporModalItem.expiryDate && laporModalItem.expiryDate < getTodayWib())) && (
                   <>
-                    <option value="DISCOUNT">Usulkan Diskon Obral Darurat (Diskon Cepat)</option>
-                    <option value="RELOCATE">Pindahkan ke Rak Display Depan (Dekat Kasir)</option>
+                    <option value="DISCOUNT">Usulkan Diskon Cepat</option>
+                    <option value="RELOCATE">Pajang di Rak Depan (Dekat Kasir)</option>
                   </>
                 )}
-                <option value="DISPOSE">Musnahkan / Tarik &amp; Nol-kan Stok (Rusak / Kedaluwarsa)</option>
-                <option value="RETURN">Retur ke Pihak Supplier (Tarik &amp; Nol-kan Stok)</option>
+                <option value="DISPOSE">Musnahkan / Tarik &amp; Nolkan Stok (Rusak / Kedaluwarsa)</option>
+                <option value="RETURN">Retur ke Pemasok (Tarik &amp; Nolkan Stok)</option>
               </select>
             </div>
 
             {/* Slider Diskon jika usul DISCOUNT & BELUM expired */}
             {gudangSuggestion === 'DISCOUNT' &&
-              !(laporModalItem.isExpired || (laporModalItem.expiryDate && laporModalItem.expiryDate < getTodayWibIso())) && (
+              !(laporModalItem.isExpired || (laporModalItem.expiryDate && laporModalItem.expiryDate < getTodayWib())) && (
               <div style={{ background: '#fef2f2', padding: 10, borderRadius: 8, border: '1px solid #fecaca' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                   <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#991b1b' }}>Usulan Besaran Diskon:</span>
@@ -1116,7 +1165,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                 }}
               >
                 <Send size={14} />
-                {submittingLapor ? 'Mengirim...' : 'Kirim Laporan ke Manager'}
+                {submittingLapor ? 'Mengirim...' : 'Kirim Laporan ke Pengelola'}
               </button>
             </div>
           </div>
@@ -1157,7 +1206,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Printer size={18} color="#dc2626" />
-                <h3 style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>Stiker Barcode Diskon Darurat</h3>
+                <h3 style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>Stiker Barcode Diskon Cepat</h3>
               </div>
               <button
                 type="button"
@@ -1201,7 +1250,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                 {printModalItem.productName}
               </div>
               <div className="sub" style={{ fontSize: '0.72rem', color: '#475569', marginBottom: 6 }}>
-                WIRAMART UNPERBA • CLEARANCE SALE
+                WIRAMART UNPERBA • DISKON CEPAT
               </div>
 
               <div
@@ -1217,7 +1266,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
                   marginBottom: 6,
                 }}
               >
-                OBRAL {printModalItem.approvedDiscountPct}% OFF
+                DISKON {printModalItem.approvedDiscountPct}%
               </div>
 
               <div className="price-box" style={{ margin: '6px 0' }}>
@@ -1259,7 +1308,7 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
               </div>
 
               <div className="exp" style={{ fontSize: '0.7rem', color: '#64748b' }}>
-                Batch: {printModalItem.batchCode} • ED: {printModalItem.expiryDate}
+                Batch: {printModalItem.batchCode} • Tanggal Kedaluwarsa: {printModalItem.expiryDate}
               </div>
             </div>
 
@@ -1296,128 +1345,217 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
         </div>
       )}
 
-      {/* ── MODAL 3: Konfirmasi Eksekusi Lapangan ─────────────── */}
-      {executeModalItem && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-            zIndex: 999,
-          }}
-        >
+      {/* ── MODAL 3: Pelaksanaan Lapangan ─────────────────────── */}
+      {executeModalItem && (() => {
+        const isDisposalDecision =
+          executeModalItem.managerDecision === 'DESTROY' ||
+          executeModalItem.managerDecision === 'RETURN_SUPPLIER';
+        const parsedExecQty = Number(executeQty);
+        const remainingQtyAfterExec =
+          isDisposalDecision &&
+          Number.isInteger(parsedExecQty) &&
+          parsedExecQty >= 1 &&
+          parsedExecQty < executeModalItem.currentBatchQty
+            ? executeModalItem.currentBatchQty - parsedExecQty
+            : 0;
+
+        return (
           <div
+            role="dialog"
+            aria-modal="true"
             style={{
-              background: '#fff',
-              borderRadius: 12,
-              width: '100%',
-              maxWidth: 460,
-              maxHeight: '90dvh',
-              overflowY: 'auto',
-              padding: 'var(--space-4)',
-              paddingBottom: 'calc(var(--space-4) + env(safe-area-inset-bottom, 0px))',
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(0,0,0,0.5)',
               display: 'flex',
-              flexDirection: 'column',
-              gap: 'var(--space-3)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
+              zIndex: 999,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <CheckCircle2 size={18} color="#059669" />
-                <h3 style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>Konfirmasi Eksekusi Fisik</h3>
+            <div
+              style={{
+                background: '#fff',
+                borderRadius: 12,
+                width: '100%',
+                maxWidth: 460,
+                maxHeight: '90dvh',
+                overflowY: 'auto',
+                padding: 'var(--space-4)',
+                paddingBottom: 'calc(var(--space-4) + env(safe-area-inset-bottom, 0px))',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 'var(--space-3)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <CheckCircle2 size={18} color="#059669" />
+                  <h3 style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>Pelaksanaan Lapangan</h3>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Tutup modal pelaksanaan lapangan"
+                  disabled={submittingExecute}
+                  onClick={() => setExecuteModalItem(null)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: submittingExecute ? 'not-allowed' : 'pointer',
+                    color: '#64748b',
+                    opacity: submittingExecute ? 0.5 : 1,
+                    minWidth: 44,
+                    minHeight: 44,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: 8,
+                    flexShrink: 0,
+                  }}
+                >
+                  <X size={20} />
+                </button>
               </div>
-              <button
-                type="button"
-                aria-label="Tutup modal konfirmasi eksekusi"
-                onClick={() => setExecuteModalItem(null)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: '#64748b',
-                  minWidth: 44,
-                  minHeight: 44,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  borderRadius: 8,
-                  flexShrink: 0,
-                }}
-              >
-                <X size={20} />
-              </button>
-            </div>
 
-            <div style={{ padding: '8px 12px', background: '#ecfdf5', borderRadius: 8, fontSize: '0.8rem', border: '1px solid #a7f3d0' }}>
-              <div style={{ fontWeight: 700, color: '#065f46' }}>
-                Keputusan Manager: {executeModalItem.managerDecision ? DECISION_LABELS[executeModalItem.managerDecision] : '—'}
-                {executeModalItem.approvedDiscountPct && ` (${executeModalItem.approvedDiscountPct}% OFF)`}
+              <div style={{ padding: '8px 12px', background: '#ecfdf5', borderRadius: 8, fontSize: '0.8rem', border: '1px solid #a7f3d0' }}>
+                <div style={{ fontWeight: 700, color: '#065f46' }}>
+                  Keputusan Pengelola: {executeModalItem.managerDecision ? DECISION_LABELS[executeModalItem.managerDecision] : '—'}
+                  {executeModalItem.approvedDiscountPct && ` (Diskon ${executeModalItem.approvedDiscountPct}%)`}
+                </div>
+                <div style={{ color: '#047857', marginTop: 2 }}>
+                  {executeModalItem.productName} • Batch: {executeModalItem.batchCode} • Stok: {executeModalItem.currentBatchQty} {executeModalItem.productUnit}
+                </div>
+                <div style={{ color: '#047857', marginTop: 2 }}>
+                  {executeModalItem.managerNote || 'Laksanakan tindakan di lapangan sesuai prosedur kerja.'}
+                </div>
               </div>
-              <div style={{ color: '#047857', marginTop: 2 }}>
-                {executeModalItem.managerNote || 'Laksanakan tindakan di rak display toko sesuai arahan.'}
+
+              {isDisposalDecision && (
+                <div
+                  style={{
+                    background: '#fff7ed',
+                    border: '1px solid #fed7aa',
+                    borderRadius: 8,
+                    padding: '10px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                      Jumlah Unit yang Diproses *
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={executeModalItem.currentBatchQty}
+                      step={1}
+                      value={executeQty}
+                      onChange={(e) => setExecuteQty(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        borderRadius: 6,
+                        border: '1px solid #cbd5e1',
+                        fontSize: 'var(--text-base)',
+                        minHeight: 44,
+                        fontWeight: 700,
+                        background: '#fff',
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                    <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4 }}>
+                      Tersedia di batch ini: <strong>{executeModalItem.currentBatchQty} {executeModalItem.productUnit}</strong>
+                    </div>
+                  </div>
+
+                  {remainingQtyAfterExec > 0 && (
+                    <div>
+                      <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                        Tanggal Kedaluwarsa Sisa Stok (opsional)
+                      </label>
+                      <input
+                        type="date"
+                        min={getOffsetDateWib(1)}
+                        value={executeRemainingExpiryDate}
+                        onChange={(e) => setExecuteRemainingExpiryDate(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '8px 12px',
+                          borderRadius: 6,
+                          border: '1px solid #cbd5e1',
+                          fontSize: 'var(--text-base)',
+                          minHeight: 44,
+                          background: '#fff',
+                          boxSizing: 'border-box',
+                        }}
+                      />
+                      <div style={{ fontSize: '0.72rem', color: '#047857', marginTop: 4, lineHeight: 1.4 }}>
+                        Isi jika sisa <strong>{remainingQtyAfterExec} {executeModalItem.productUnit}</strong> masih layak jual dengan tanggal kedaluwarsa lebih baru.
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                  Catatan Bukti Pelaksanaan Lapangan *
+                </label>
+                <textarea
+                  rows={3}
+                  value={executionNote}
+                  onChange={(e) => setExecutionNote(e.target.value)}
+                  placeholder="Tuliskan konfirmasi tindakan fisik yang telah diselesaikan..."
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: 6,
+                    border: '1px solid #cbd5e1',
+                    fontSize: 'var(--text-base)',
+                    minHeight: 88,
+                    fontFamily: 'inherit',
+                  }}
+                />
               </div>
-            </div>
 
-            <div>
-              <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
-                Catatan Bukti Pelaksanaan Lapangan *
-              </label>
-              <textarea
-                rows={3}
-                value={executionNote}
-                onChange={(e) => setExecutionNote(e.target.value)}
-                placeholder="Tuliskan konfirmasi tindakan fisik yang telah diselesaikan..."
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  borderRadius: 6,
-                  border: '1px solid #cbd5e1',
-                  fontSize: 'var(--text-base)',
-                  minHeight: 88,
-                  fontFamily: 'inherit',
-                }}
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 4 }}>
-              <button
-                type="button"
-                onClick={() => setExecuteModalItem(null)}
-                className="btn btn-secondary"
-                style={{ fontSize: '0.85rem', minHeight: 44, padding: '8px 16px' }}
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleSubmitExecute}
-                disabled={submittingExecute || executionNote.trim().length < 5}
-                className="btn btn-primary"
-                style={{
-                  fontSize: '0.85rem',
-                  minHeight: 44,
-                  padding: '8px 16px',
-                  fontWeight: 700,
-                  backgroundColor: '#059669',
-                  borderColor: '#059669',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                <CheckCircle2 size={15} />
-                {submittingExecute ? 'Menyimpan...' : 'Tandai Selesai Eksekusi'}
-              </button>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 4 }}>
+                <button
+                  type="button"
+                  disabled={submittingExecute}
+                  onClick={() => setExecuteModalItem(null)}
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.85rem', minHeight: 44, padding: '8px 16px' }}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSubmitExecute}
+                  disabled={submittingExecute || executionNote.trim().length < 5}
+                  className="btn btn-primary"
+                  style={{
+                    fontSize: '0.85rem',
+                    minHeight: 44,
+                    padding: '8px 16px',
+                    fontWeight: 700,
+                    backgroundColor: '#059669',
+                    borderColor: '#059669',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <CheckCircle2 size={15} />
+                  {submittingExecute ? 'Menyimpan...' : 'Tandai Selesai Dilaksanakan'}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

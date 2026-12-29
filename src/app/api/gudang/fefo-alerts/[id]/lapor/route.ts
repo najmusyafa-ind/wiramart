@@ -9,7 +9,7 @@ import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { submitConditionReport } from '@/lib/services/fefoAlertService';
 import { conditionReportLimiter } from '@/lib/utils/rate-limit';
 import { AppError } from '@/lib/utils/helpers';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 
 export const runtime = 'nodejs';
 
@@ -18,7 +18,7 @@ type Context = { params: Promise<{ id: string }> };
 export async function POST(req: NextRequest, context: Context) {
   const payload = await verifyJwt(req);
   if (!payload || (payload.role !== 'employee' && payload.role !== 'admin')) {
-    return apiError('Forbidden: Pelaporan kondisi hanya untuk petugas gudang / pengelola', 403);
+    return apiError('Akses ditolak: pelaporan kondisi hanya untuk petugas gudang atau pengelola.', 403);
   }
 
   // Rate Limiter: Maksimal 50 laporan per 24 jam per aktor
@@ -31,25 +31,28 @@ export async function POST(req: NextRequest, context: Context) {
   }
 
   const { id } = await context.params;
-  if (!id) {
-    return apiError('ID laporan kondisi tidak valid', 400);
+  if (!z.string().uuid().safeParse(id).success) {
+    return apiError('ID laporan kondisi tidak valid.', 400);
   }
 
   try {
     const body = await req.json();
     const result = await submitConditionReport(id, payload.sub, body, payload.role);
     return apiOk({
-      message: 'Laporan kondisi fisik barang berhasil dikirim ke Manager.',
+      message: 'Laporan kondisi fisik barang berhasil dikirim ke pengelola.',
       data: result,
     });
   } catch (error) {
+    if (error instanceof SyntaxError) {
+      return apiError('Format JSON permintaan tidak valid.', 400);
+    }
     if (error instanceof ZodError) {
-      return apiError(error.issues[0]?.message || 'Data laporan tidak valid', 400);
+      return apiError(error.issues[0]?.message || 'Data laporan tidak valid.', 400);
     }
     if (error instanceof AppError) {
       return apiError(error.message, error.statusCode);
     }
     console.error('[API Gudang Lapor Kondisi POST Error]:', error);
-    return apiError('Gagal mengirimkan laporan kondisi fisik', 500);
+    return apiError('Gagal mengirim laporan kondisi fisik.', 500);
   }
 }

@@ -18,7 +18,7 @@ import {
   discountBarcodes,
   productConditionReports,
 } from '@/lib/db/schema';
-import { eq, and, isNull, ne, gt, gte, asc, inArray, sql } from 'drizzle-orm';
+import { eq, and, isNull, ne, gt, gte, asc, inArray, notInArray, sql } from 'drizzle-orm';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { getTodayWib, getOffsetDateWib } from '@/lib/utils/helpers';
 import { canCategoryBePerishable } from '@/lib/utils/expiryPolicy';
@@ -393,9 +393,8 @@ export async function DELETE(req: NextRequest, ctx: Context) {
       await tx
         .update(productConditionReports)
         .set({
-          status: 'EXECUTED',
+          status: 'CLOSED',
           executionNote: 'Ditutup otomatis karena produk dihapus (soft-delete) oleh admin.',
-          executedAt: now,
           updatedAt: now,
         })
         .where(
@@ -404,7 +403,7 @@ export async function DELETE(req: NextRequest, ctx: Context) {
               productConditionReports.batchId,
               allProductBatches.map((b) => b.id),
             ),
-            inArray(productConditionReports.status, ['ALERT_ONLY', 'SUBMITTED', 'APPROVED']),
+            notInArray(productConditionReports.status, ['EXECUTED', 'CLOSED']),
           ),
         );
     }

@@ -32,7 +32,7 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 
-import { formatRupiah, computeFefoDiscountedPrice } from '@/lib/utils/helpers';
+import { formatRupiah, computeFefoDiscountedPrice, getTodayWib, getOffsetDateWib } from '@/lib/utils/helpers';
 import LaporanMutasiStokSection from '@/features/portal/laporan/LaporanMutasiStokSection';
 import { useAdmin } from '@/features/portal/PortalLayoutClient';
 import {
@@ -114,6 +114,7 @@ export type ConditionReportItem = {
   currentBatchQty: number;
   alertLevel: AlertLevel;
   qtyAtAlert: number;
+  executedQty?: number | null;
   expiryDate: string;
   daysRemainingAtAlert: number;
   status: ReportStatus;
@@ -133,20 +134,16 @@ export type ConditionReportItem = {
   discountedPrice?: number | null;
 };
 
-function getTodayWibIsoManager(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
-}
-
 function formatDecisionLabel(decision: ManagerDecision | null | undefined): string {
   switch (decision) {
     case 'DISCOUNT':
-      return 'Diskon Obral';
+      return 'Diskon Cepat';
     case 'DISPLAY_FRONT':
-      return 'Pajang Rak Depan';
+      return 'Pajang di Rak Depan';
     case 'DESTROY':
       return 'Musnahkan';
     case 'RETURN_SUPPLIER':
-      return 'Retur ke Supplier';
+      return 'Retur ke Pemasok';
     case 'HOLD':
       return 'Tahan Sementara';
     default:
@@ -195,7 +192,7 @@ async function requestSubmissions(filter: string, signal?: AbortSignal): Promise
   });
   const json = await res.json();
   if (!res.ok || !json.success) {
-    throw new Error(json.error ?? 'Gagal memuat antrian persetujuan');
+    throw new Error(json.error ?? 'Gagal memuat antrean persetujuan');
   }
   return (json.data.items || []) as SubmissionItem[];
 }
@@ -263,52 +260,63 @@ export default function GudangApprovalPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
 
-  // ── State FEFO & Diskon Darurat (Fase 2 & 3) ───────────────────
+  // ── State Peringatan Kedaluwarsa & Diskon Cepat (Fase 2 & 3) ──
   const [fefoReports, setFefoReports] = useState<ConditionReportItem[]>([]);
   const [loadingFefo, setLoadingFefo] = useState(false);
-  const [fefoStatusFilter, setFefoStatusFilter] = useState<'SUBMITTED' | 'APPROVED' | 'semua'>('SUBMITTED');
+  const [fefoStatusFilter, setFefoStatusFilter] = useState<
+    'PERLU_TINDAKAN' | 'ALERT_ONLY' | 'SUBMITTED' | 'APPROVED' | 'EXECUTED' | 'semua'
+  >('PERLU_TINDAKAN');
   const [fefoSearch, setFefoSearch] = useState('');
 
-  // Modal Keputusan Manager FEFO
+  // Modal Keputusan Pengelola (Kedaluwarsa & Diskon)
   const [selectedFefo, setSelectedFefo] = useState<ConditionReportItem | null>(null);
   const [fefoDecision, setFefoDecision] = useState<ManagerDecision>('DISCOUNT');
   const [approvedDiscountPct, setApprovedDiscountPct] = useState<number>(30);
+  const [executeImmediately, setExecuteImmediately] = useState<boolean>(false);
+  const [decisionExecutedQty, setDecisionExecutedQty] = useState<string>('');
+  const [decisionRemainingExpiryDate, setDecisionRemainingExpiryDate] = useState<string>('');
   const [managerFefoNote, setManagerFefoNote] = useState('');
   const [submittingFefoDecision, setSubmittingFefoDecision] = useState(false);
   const [fefoDecisionError, setFefoDecisionError] = useState<string | null>(null);
   const [createdBarcodeToast, setCreatedBarcodeToast] = useState<string | null>(null);
   const [exportingFefoExcel, setExportingFefoExcel] = useState(false);
 
-  // ── Ekspor Rekap Laporan FEFO ke Excel (.xlsx) Standar Akademik Wiramart ──
+  // ── Ekspor Rekap Laporan Peringatan Kedaluwarsa ke Excel (.xlsx) ──
   async function handleExportFefoExcel() {
     if (!fefoReports || fefoReports.length === 0) {
-      alert('Tidak ada data laporan FEFO untuk diekspor pada filter ini.');
+      alert('Tidak ada data laporan peringatan kedaluwarsa untuk diekspor pada filter ini.');
       return;
     }
     setExportingFefoExcel(true);
     try {
-      const wb = await createWiramartWorkbook('Manager Gudang - Audit FEFO');
+      const wb = await createWiramartWorkbook('Pengelola Gudang - Audit Kedaluwarsa');
 
       const filterLabel =
-        fefoStatusFilter === 'SUBMITTED'
-          ? 'Menunggu Keputusan'
-          : fefoStatusFilter === 'APPROVED'
-            ? 'Telah Disetujui / Diskon Aktif'
-            : 'Semua Laporan FEFO';
+        fefoStatusFilter === 'PERLU_TINDAKAN'
+          ? 'Perlu Tindakan'
+          : fefoStatusFilter === 'ALERT_ONLY'
+            ? 'Belum Diperiksa'
+            : fefoStatusFilter === 'SUBMITTED'
+              ? 'Menunggu Keputusan'
+              : fefoStatusFilter === 'APPROVED'
+                ? 'Disetujui / Diskon Aktif'
+                : fefoStatusFilter === 'EXECUTED'
+                  ? 'Selesai Dilaksanakan'
+                  : 'Semua Laporan';
 
-      const ws = wb.addWorksheet('Rekap Laporan FEFO');
+      const ws = wb.addWorksheet('Rekap Peringatan Kedaluwarsa');
       const fefoCols = [
         { header: 'No', width: 6, align: 'center' as const, fmt: EXCEL_FMT.INT },
         { header: 'Nama Produk', width: 32, align: 'left' as const },
         { header: 'Kode Batch', width: 16, align: 'center' as const },
         { header: 'Tingkat Peringatan', width: 20, align: 'center' as const },
         { header: 'Tanggal Kedaluwarsa', width: 18, align: 'center' as const },
-        { header: 'Sisa Stok Rak', width: 14, align: 'right' as const, fmt: EXCEL_FMT.INT },
+        { header: 'Jumlah Unit', width: 14, align: 'right' as const, fmt: EXCEL_FMT.INT },
         { header: 'Harga Normal (Rp)', width: 18, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
         { header: 'Catatan Fisik Gudang', width: 28, align: 'left' as const },
         { header: 'Usulan Gudang', width: 24, align: 'left' as const },
         { header: 'Status Laporan', width: 20, align: 'center' as const },
-        { header: 'Keputusan Manager', width: 20, align: 'center' as const },
+        { header: 'Keputusan Pengelola', width: 20, align: 'center' as const },
         { header: 'Diskon (%)', width: 12, align: 'right' as const, fmt: EXCEL_FMT.PCT },
         { header: 'Harga Diskon (Rp)', width: 18, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
         { header: 'Barcode Diskon / Keterangan', width: 28, align: 'left' as const },
@@ -319,8 +327,8 @@ export default function GudangApprovalPage() {
       });
 
       styleBannerBlock(ws, {
-        title: 'REKAPITULASI AUDIT FEFO, KEDALUWARSA & DISKON DARURAT — WIRAMART UNPERBA',
-        subtitle: `Filter Status: ${filterLabel} • ${fefoReports.length} Laporan FEFO • Dicetak: ${formatWibDateTime()} WIB`,
+        title: 'REKAPITULASI AUDIT PERINGATAN KEDALUWARSA & DISKON CEPAT — WIRAMART UNPERBA',
+        subtitle: `Filter Status: ${filterLabel} • ${fefoReports.length} Laporan • Dicetak: ${formatWibDateTime()} WIB`,
         endCol: fefoCols.length,
         titleRow: 1,
         subtitleRow: 2,
@@ -343,9 +351,13 @@ export default function GudangApprovalPage() {
 
       fefoReports.forEach((rep, idx) => {
         const rowNum = dataStart + idx;
-        const alertDesc =
-          rep.alertLevel === 'H1'
-            ? 'H-1 Kritis (Besok ED)'
+        const isRepExpired = Boolean(
+          rep.isExpired || (rep.expiryDate && rep.expiryDate < getTodayWib()),
+        );
+        const alertDesc = isRepExpired
+          ? 'Sudah Kedaluwarsa'
+          : rep.alertLevel === 'H1'
+            ? 'H-1 Kritis'
             : rep.alertLevel === 'H3'
               ? 'H-3 Mendesak'
               : rep.alertLevel === 'H5'
@@ -360,21 +372,10 @@ export default function GudangApprovalPage() {
               : rep.status === 'REJECTED'
                 ? 'Ditolak'
                 : rep.status === 'EXECUTED'
-                  ? 'Selesai / Terlaksana'
-                  : 'Menunggu Pemeriksaan';
+                  ? 'Selesai Dilaksanakan'
+                  : 'Belum Diperiksa';
 
-        const decisionDesc =
-          rep.managerDecision === 'DISCOUNT'
-            ? 'Diskon Obral'
-            : rep.managerDecision === 'DISPLAY_FRONT'
-              ? 'Pajang Bagian Depan'
-              : rep.managerDecision === 'DESTROY'
-                ? 'Dimusnahkan (Kedaluwarsa)'
-                : rep.managerDecision === 'RETURN_SUPPLIER'
-                  ? 'Retur Pemasok'
-                  : rep.managerDecision === 'HOLD'
-                    ? 'Ditahan Sementara'
-                    : '—';
+        const decisionDesc = formatDecisionLabel(rep.managerDecision);
 
         const productNameTxt = sanitizeExcelText(rep.productName) || '—';
         const batchTxt = sanitizeExcelText(rep.batchCode) || '—';
@@ -382,9 +383,15 @@ export default function GudangApprovalPage() {
         const suggTxt = sanitizeExcelText(rep.gudangSuggestion) || '—';
         const barcodeOrNote = rep.discountBarcode
           ? sanitizeExcelText(`Barcode: ${rep.discountBarcode}`)
-          : sanitizeExcelText(rep.managerNote) || '—';
+          : sanitizeExcelText(rep.executionNote || rep.managerNote) || '—';
 
-        const qtyVal = Math.round(toSafeExcelNum(rep.currentBatchQty));
+        const qtyVal = Math.round(
+          toSafeExcelNum(
+            rep.status === 'EXECUTED'
+              ? (rep.executedQty ?? rep.qtyAtAlert)
+              : rep.currentBatchQty,
+          ),
+        );
         totalQtyAll += qtyVal;
 
         const sellPriceVal = Math.round(toSafeExcelNum(rep.sellingPrice));
@@ -428,7 +435,7 @@ export default function GudangApprovalPage() {
           if (typeof val === 'number' && meta.fmt) {
             cell.numFmt = meta.fmt;
           }
-          if (cIdx === 3 && rep.alertLevel === 'H1') {
+          if (cIdx === 3 && (isRepExpired || rep.alertLevel === 'H1')) {
             cell.fill = EXCEL_FILL.DANGER_SOFT;
             cell.font = { ...EXCEL_FONT.BOLD, color: { argb: 'FF991B1B' } };
           } else if (cIdx === 3 && rep.alertLevel === 'H3') {
@@ -454,7 +461,7 @@ export default function GudangApprovalPage() {
       const dataEnd = dataStart + fefoReports.length - 1;
       const totalRow = ws.getRow(dataEnd + 1);
       totalRow.height = 24;
-      const qtyColChar = colLetter(6); // F: Sisa Stok Rak
+      const qtyColChar = colLetter(6); // F: Jumlah Unit
 
       fefoCols.forEach((col, cIdx) => {
         const cell = totalRow.getCell(cIdx + 1);
@@ -481,10 +488,10 @@ export default function GudangApprovalPage() {
         orientation: 'landscape',
       });
 
-      await downloadWorkbookBlob(wb, `Rekap_Laporan_FEFO_Wiramart_${todayWibSlug()}.xlsx`);
+      await downloadWorkbookBlob(wb, `Rekap_Peringatan_Kedaluwarsa_Wiramart_${todayWibSlug()}.xlsx`);
     } catch (e) {
       console.error(e);
-      alert('Gagal mengekspor laporan FEFO ke Excel.');
+      alert('Gagal mengekspor laporan peringatan kedaluwarsa ke Excel.');
     } finally {
       setExportingFefoExcel(false);
     }
@@ -585,7 +592,7 @@ export default function GudangApprovalPage() {
     }
   }
 
-  // ── Ambil Antrian Laporan FEFO ────────────────────────────────
+  // ── Ambil Antrean Laporan FEFO ────────────────────────────────
   async function fetchFefoReports(status = fefoStatusFilter) {
     setLoadingFefo(true);
     try {
@@ -653,18 +660,59 @@ export default function GudangApprovalPage() {
   }, [activeTab, fefoStatusFilter, mainSection]);
 
 
-  // Handle Eksekusi Keputusan Manager FEFO
+  // Handle Keputusan Pengelola (Peringatan Kedaluwarsa & Diskon Cepat)
   async function handleExecuteFefoDecision() {
     if (!selectedFefo) return;
-    setSubmittingFefoDecision(true);
     setFefoDecisionError(null);
 
+    const isDisposalDecision =
+      fefoDecision === 'DESTROY' || fefoDecision === 'RETURN_SUPPLIER';
+    const isDirectExecute = executeImmediately && isDisposalDecision;
+
+    let parsedQty: number | undefined;
+    let remainingExp: string | undefined;
+
+    if (isDirectExecute) {
+      parsedQty = Number(decisionExecutedQty);
+      if (
+        !Number.isInteger(parsedQty) ||
+        parsedQty < 1 ||
+        parsedQty > selectedFefo.currentBatchQty
+      ) {
+        setFefoDecisionError(
+          `Jumlah unit yang diproses harus antara 1 sampai ${selectedFefo.currentBatchQty} ${selectedFefo.productUnit}.`,
+        );
+        return;
+      }
+
+      if (parsedQty < selectedFefo.currentBatchQty && decisionRemainingExpiryDate.trim()) {
+        if (decisionRemainingExpiryDate.trim() <= getTodayWib()) {
+          setFefoDecisionError('Tanggal kedaluwarsa sisa stok harus lebih baru dari hari ini.');
+          return;
+        }
+        remainingExp = decisionRemainingExpiryDate.trim();
+      }
+    }
+
+    setSubmittingFefoDecision(true);
+
     try {
-      const body = {
+      const body: Record<string, unknown> = {
         decision: fefoDecision,
         approvedDiscountPct: fefoDecision === 'DISCOUNT' ? approvedDiscountPct : undefined,
         managerNote: managerFefoNote.trim() || undefined,
       };
+
+      if (isDirectExecute) {
+        body.executeImmediately = true;
+        body.executedQty = parsedQty;
+        if (remainingExp) {
+          body.remainingExpiryDate = remainingExp;
+        }
+        if (managerFefoNote.trim()) {
+          body.executionNote = managerFefoNote.trim();
+        }
+      }
 
       const res = await fetch(`/api/admin/gudang/fefo-alerts/${selectedFefo.id}/decide`, {
         method: 'POST',
@@ -681,14 +729,23 @@ export default function GudangApprovalPage() {
         json.data?.data?.discountBarcode ?? json.data?.discountBarcode ?? null;
       if (generatedBarcode) {
         setCreatedBarcodeToast(
-          `Diskon ${approvedDiscountPct}% disetujui. Barcode diskon diterbitkan: ${generatedBarcode}`,
+          `Diskon Cepat ${approvedDiscountPct}% disetujui. Barcode diskon diterbitkan: ${generatedBarcode}`,
+        );
+      } else if (isDirectExecute && parsedQty !== undefined) {
+        setSuccessToast(
+          `${formatDecisionLabel(fefoDecision)} sebanyak ${parsedQty} ${selectedFefo.productUnit} untuk ${selectedFefo.productName} disetujui dan langsung dijalankan.`,
         );
       } else {
-        setSuccessToast(`Keputusan ${formatDecisionLabel(fefoDecision)} berhasil ditetapkan untuk produk ${selectedFefo.productName}.`);
+        setSuccessToast(
+          `Keputusan ${formatDecisionLabel(fefoDecision)} berhasil ditetapkan untuk produk ${selectedFefo.productName}.`,
+        );
       }
 
       setSelectedFefo(null);
       setManagerFefoNote('');
+      setExecuteImmediately(false);
+      setDecisionExecutedQty('');
+      setDecisionRemainingExpiryDate('');
       fetchFefoReports(fefoStatusFilter);
 
       setTimeout(() => {
@@ -873,12 +930,19 @@ export default function GudangApprovalPage() {
     }
   }
 
-  function renderAlertBadge(level: AlertLevel) {
+  function renderAlertBadge(level: AlertLevel, isExpired?: boolean) {
+    if (isExpired) {
+      return (
+        <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 800, background: '#fee2e2', color: '#991b1b' }}>
+          Sudah Kedaluwarsa
+        </span>
+      );
+    }
     switch (level) {
       case 'H1':
         return (
           <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 800, background: '#fee2e2', color: '#b91c1c' }}>
-            H-1 Kritis (Besok ED)
+            H-1 Kritis
           </span>
         );
       case 'H3':
@@ -906,39 +970,41 @@ export default function GudangApprovalPage() {
     switch (status) {
       case 'ALERT_ONLY':
         return (
-          <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 700, background: '#f1f5f9', color: '#64748b' }}>
-            Menunggu Cek Fisik
+          <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 700, background: '#f1f5f9', color: '#475569' }}>
+            Belum Diperiksa
           </span>
         );
       case 'SUBMITTED':
         return (
           <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 800, background: '#ffedd5', color: '#ea580c' }}>
-            Menunggu Keputusan Manager
+            Menunggu Keputusan
           </span>
         );
       case 'APPROVED':
         return (
           <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 800, background: '#dcfce7', color: '#15803d' }}>
-            Disetujui Manager
+            Disetujui
           </span>
         );
       case 'REJECTED':
         return (
           <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 700, background: '#fee2e2', color: '#b91c1c' }}>
-            Ditolak Manager
+            Ditolak
           </span>
         );
       case 'EXECUTED':
         return (
           <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 800, background: '#e0f2fe', color: '#0284c7' }}>
-            Selesai Dieksekusi Lapangan
+            Selesai Dilaksanakan
           </span>
         );
     }
   }
 
   const pendingCount = submissions.filter((s) => s.status === 'SUBMITTED').length;
-  const pendingFefoCount = fefoReports.filter((r) => r.status === 'SUBMITTED').length;
+  const pendingFefoCount = fefoReports.filter(
+    (r) => r.status === 'SUBMITTED' || r.status === 'ALERT_ONLY',
+  ).length;
 
   return (
     <div style={{ padding: '20px 16px', maxWidth: 1000, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -1076,7 +1142,7 @@ export default function GudangApprovalPage() {
           }}
         >
           <Flame size={16} />
-          <span>Kondisi &amp; Diskon</span>
+          <span>Peringatan Kedaluwarsa</span>
           {pendingFefoCount > 0 && (
             <span
               style={{
@@ -1220,11 +1286,11 @@ export default function GudangApprovalPage() {
         })}
       </div>
 
-      {/* ── DAFTAR ANTRIAN PENERIMAAN ── */}
+      {/* ── DAFTAR ANTREAN PENERIMAAN ── */}
       {loading ? (
         <div style={{ textAlign: 'center', padding: '60px 20px', background: '#ffffff', borderRadius: 16, border: '1px solid #e2e8f0', color: '#64748b' }}>
           <RefreshCw size={28} className="spin-icon" style={{ margin: '0 auto 12px' }} />
-          <p style={{ margin: 0, fontSize: '0.9rem' }}>Memeriksa antrian penerimaan barang...</p>
+          <p style={{ margin: 0, fontSize: '0.9rem' }}>Memeriksa antrean penerimaan barang...</p>
         </div>
       ) : errorMsg ? (
         <div style={{ padding: 18, borderRadius: 12, background: '#fee2e2', border: '1px solid #fca5a5', color: '#b91c1c', display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -1235,7 +1301,7 @@ export default function GudangApprovalPage() {
         <div style={{ textAlign: 'center', padding: '60px 20px', background: '#ffffff', borderRadius: 16, border: '1px solid #e2e8f0', color: '#64748b' }}>
           <Truck size={48} color="#cbd5e1" style={{ margin: '0 auto 14px' }} />
           <h3 style={{ margin: '0 0 6px 0', fontSize: '1rem', color: '#1e293b' }}>
-            {activeTab === 'submitted' ? 'Tidak Ada Antrian Menunggu' : 'Tidak Ada Data Penerimaan'}
+            {activeTab === 'submitted' ? 'Tidak Ada Antrean Menunggu' : 'Tidak Ada Data Penerimaan'}
           </h3>
           <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b' }}>
             {activeTab === 'submitted'
@@ -1307,7 +1373,7 @@ export default function GudangApprovalPage() {
                       <strong style={{ color: '#0f172a' }}>{sub.creatorName} ({sub.creatorNim})</strong>
                     </div>
                     <div>
-                      <span style={{ color: '#64748b' }}>Supplier: </span>
+                      <span style={{ color: '#64748b' }}>Pemasok: </span>
                       <strong style={{ color: '#0f172a' }}>{sub.supplierName || '— (Umum)'}</strong>
                     </div>
                     <div>
@@ -1511,7 +1577,7 @@ export default function GudangApprovalPage() {
                             <thead>
                               <tr style={{ background: '#f1f5f9', color: '#475569', borderBottom: '1px solid #e2e8f0' }}>
                                 <th style={{ padding: '8px 10px', borderRadius: '6px 0 0 6px' }}>Nama Produk</th>
-                                <th style={{ padding: '8px 10px', textAlign: 'center' }}>Qty</th>
+                                <th style={{ padding: '8px 10px', textAlign: 'center' }}>Jumlah</th>
                                 <th style={{ padding: '8px 10px', textAlign: 'right' }}>Harga Beli (HPP)</th>
                                 <th style={{ padding: '8px 10px', textAlign: 'right' }}>Subtotal</th>
                                 <th style={{ padding: '8px 10px' }}>Kedaluwarsa</th>
@@ -1615,7 +1681,7 @@ export default function GudangApprovalPage() {
                                 </div>
                                 <div className="rep-mcard__grid">
                                   <div>
-                                    <div className="rep-mcard__k">Qty</div>
+                                    <div className="rep-mcard__k">Jumlah</div>
                                     <div className="rep-mcard__v" style={{ color: '#15803d' }}>
                                       {it.qty} {it.productUnit || 'pcs'}
                                     </div>
@@ -1665,8 +1731,11 @@ export default function GudangApprovalPage() {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
             <div className="rep-chip-bar">
               {[
-                { id: 'SUBMITTED', label: 'Menunggu Keputusan', badge: pendingFefoCount > 0 ? pendingFefoCount : null },
+                { id: 'PERLU_TINDAKAN', label: 'Perlu Tindakan', badge: pendingFefoCount > 0 ? pendingFefoCount : null },
+                { id: 'ALERT_ONLY', label: 'Belum Diperiksa' },
+                { id: 'SUBMITTED', label: 'Menunggu Keputusan' },
                 { id: 'APPROVED', label: 'Disetujui / Diskon Aktif' },
+                { id: 'EXECUTED', label: 'Selesai' },
                 { id: 'semua', label: 'Semua Laporan' },
               ].map((tab) => {
                 const isActive = fefoStatusFilter === tab.id;
@@ -1739,7 +1808,7 @@ export default function GudangApprovalPage() {
                 <Search size={15} color="#64748b" />
                 <input
                   type="text"
-                  placeholder="Cari produk / batch..."
+                  placeholder="Cari produk atau batch..."
                   value={fefoSearch}
                   onChange={(e) => setFefoSearch(e.target.value)}
                   onKeyDown={(e) => {
@@ -1755,18 +1824,20 @@ export default function GudangApprovalPage() {
           {loadingFefo ? (
             <div style={{ textAlign: 'center', padding: '60px 20px', background: '#ffffff', borderRadius: 16, border: '1px solid #e2e8f0', color: '#64748b' }}>
               <RefreshCw size={28} className="spin-icon" style={{ margin: '0 auto 12px' }} />
-              <p style={{ margin: 0, fontSize: '0.9rem' }}>Memuat laporan kondisi fisik...</p>
+              <p style={{ margin: 0, fontSize: '0.9rem' }}>Memuat daftar peringatan kedaluwarsa...</p>
             </div>
           ) : fefoReports.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '60px 20px', background: '#ffffff', borderRadius: 16, border: '1px solid #e2e8f0', color: '#64748b' }}>
               <Flame size={48} color="#cbd5e1" style={{ margin: '0 auto 14px' }} />
               <h3 style={{ margin: '0 0 6px 0', fontSize: '1rem', color: '#1e293b' }}>
-                {fefoStatusFilter === 'SUBMITTED' ? 'Tidak Ada Laporan Menunggu' : 'Belum Ada Laporan Kondisi'}
+                {fefoStatusFilter === 'PERLU_TINDAKAN' || fefoStatusFilter === 'SUBMITTED'
+                  ? 'Tidak Ada Laporan yang Perlu Tindakan'
+                  : 'Belum Ada Laporan Kondisi'}
               </h3>
               <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b' }}>
-                {fefoStatusFilter === 'SUBMITTED'
-                  ? 'Semua laporan pemeriksaan batch kedaluwarsa sudah ditindaklanjuti.'
-                  : `Belum ada laporan pada filter "${fefoStatusFilter}".`}
+                {fefoStatusFilter === 'PERLU_TINDAKAN' || fefoStatusFilter === 'SUBMITTED'
+                  ? 'Semua peringatan kedaluwarsa sudah ditindaklanjuti.'
+                  : 'Tidak ditemukan laporan pada filter yang dipilih.'}
               </p>
             </div>
           ) : (
@@ -1776,6 +1847,12 @@ export default function GudangApprovalPage() {
                 const discountPct = Number(rep.approvedDiscountPct || rep.suggestedDiscountPct || 0);
                 const discountedPrice =
                   rep.discountedPrice ?? computeFefoDiscountedPrice(normalPrice, discountPct);
+                const isRepExpired = Boolean(
+                  rep.isExpired || (rep.expiryDate && rep.expiryDate < getTodayWib()),
+                );
+                const canDecide =
+                  (rep.status === 'SUBMITTED' || rep.status === 'ALERT_ONLY') &&
+                  rep.currentBatchQty > 0;
 
                 return (
                   <div
@@ -1783,8 +1860,18 @@ export default function GudangApprovalPage() {
                     style={{
                       background: '#ffffff',
                       borderRadius: 14,
-                      border: rep.status === 'SUBMITTED' ? '1.5px solid #fb923c' : rep.status === 'APPROVED' ? '1px solid #86efac' : '1px solid #e2e8f0',
-                      boxShadow: rep.status === 'SUBMITTED' ? '0 4px 12px rgba(249, 115, 22, 0.08)' : '0 1px 3px rgba(0,0,0,0.03)',
+                      border:
+                        isRepExpired && canDecide
+                          ? '1.5px solid #ef4444'
+                          : rep.status === 'SUBMITTED' || rep.status === 'ALERT_ONLY'
+                            ? '1.5px solid #fb923c'
+                            : rep.status === 'APPROVED'
+                              ? '1px solid #86efac'
+                              : '1px solid #e2e8f0',
+                      boxShadow:
+                        rep.status === 'SUBMITTED' || rep.status === 'ALERT_ONLY'
+                          ? '0 4px 12px rgba(249, 115, 22, 0.08)'
+                          : '0 1px 3px rgba(0,0,0,0.03)',
                       padding: '16px 18px',
                       display: 'flex',
                       flexDirection: 'column',
@@ -1797,11 +1884,11 @@ export default function GudangApprovalPage() {
                         <span style={{ fontSize: '1rem', fontWeight: 800, color: '#0f172a' }}>
                           {rep.productName}
                         </span>
-                        {renderAlertBadge(rep.alertLevel)}
+                        {renderAlertBadge(rep.alertLevel, isRepExpired)}
                         {renderFefoStatusBadge(rep.status)}
                       </div>
                       <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                        Batch: <code style={{ fontWeight: 700, color: '#334155' }}>{rep.batchCode}</code> • Exp: <strong style={{ color: '#b91c1c' }}>{rep.expiryDate}</strong>
+                        Batch: <code style={{ fontWeight: 700, color: '#334155' }}>{rep.batchCode}</code> • Kedaluwarsa: <strong style={{ color: '#b91c1c' }}>{rep.expiryDate}</strong>
                       </span>
                     </div>
 
@@ -1818,8 +1905,20 @@ export default function GudangApprovalPage() {
                       }}
                     >
                       <div>
-                        <span style={{ color: '#64748b' }}>Sisa Batch di Rak: </span>
-                        <strong style={{ color: '#0f172a' }}>{rep.currentBatchQty} {rep.productUnit}</strong>
+                        <span style={{ color: '#64748b' }}>
+                          {rep.status === 'EXECUTED' ? 'Jumlah Unit Diproses: ' : 'Sisa Stok Batch: '}
+                        </span>
+                        <strong style={{ color: '#0f172a' }}>
+                          {rep.status === 'EXECUTED'
+                            ? `${rep.executedQty ?? rep.qtyAtAlert} ${rep.productUnit}`
+                            : `${rep.currentBatchQty} ${rep.productUnit}`}
+                        </strong>
+                        {rep.status === 'EXECUTED' && rep.currentBatchQty > 0 && (
+                          <span style={{ color: '#64748b', fontSize: '0.75rem' }}>
+                            {' '}
+                            (sisa {rep.currentBatchQty} {rep.productUnit})
+                          </span>
+                        )}
                       </div>
                       <div>
                         <span style={{ color: '#64748b' }}>Harga Normal: </span>
@@ -1827,7 +1926,10 @@ export default function GudangApprovalPage() {
                       </div>
                       <div>
                         <span style={{ color: '#64748b' }}>Usulan Gudang: </span>
-                        <strong style={{ color: '#ea580c' }}>{rep.gudangSuggestion || '—'} {rep.suggestedDiscountPct ? `(${rep.suggestedDiscountPct}%)` : ''}</strong>
+                        <strong style={{ color: '#ea580c' }}>
+                          {rep.gudangSuggestion || 'Belum diperiksa gudang'}{' '}
+                          {rep.suggestedDiscountPct ? `(${rep.suggestedDiscountPct}%)` : ''}
+                        </strong>
                       </div>
                     </div>
 
@@ -1839,17 +1941,17 @@ export default function GudangApprovalPage() {
                       </div>
                     )}
 
-                    {/* Jika Sudah Disetujui Manager */}
+                    {/* Jika Sudah Disetujui Pengelola */}
                     {rep.status === 'APPROVED' && (
                       <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f0fdf4', border: '1px solid #bbf7d0', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#166534' }}>
-                              KEPUTUSAN: {formatDecisionLabel(rep.managerDecision)}
+                              Keputusan: {formatDecisionLabel(rep.managerDecision)}
                             </span>
                             {rep.approvedDiscountPct && (
                               <span style={{ background: '#dc2626', color: '#ffffff', padding: '2px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 900 }}>
-                                {rep.approvedDiscountPct}% OFF
+                                Diskon {rep.approvedDiscountPct}%
                               </span>
                             )}
                           </div>
@@ -1869,37 +1971,56 @@ export default function GudangApprovalPage() {
                       </div>
                     )}
 
-                    {/* Jika Menunggu Keputusan: Tombol Eksekusi Manager */}
-                    {rep.status === 'SUBMITTED' && (
+                    {/* Jika Sudah Dilaksanakan */}
+                    {rep.status === 'EXECUTED' && (
+                      <div style={{ padding: '10px 14px', borderRadius: 10, background: '#f0f9ff', border: '1px solid #bae6fd', display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.78rem', color: '#0c4a6e' }}>
+                        <div style={{ fontWeight: 800 }}>
+                          Tindakan Selesai: {formatDecisionLabel(rep.managerDecision)} ({rep.executedQty ?? rep.qtyAtAlert} {rep.productUnit})
+                        </div>
+                        {rep.executionNote && (
+                          <div>Catatan Pelaksanaan: {rep.executionNote}</div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Tombol Tindakan Pengelola (Berlaku untuk SUBMITTED dan ALERT_ONLY) */}
+                    {canDecide && (
                       <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
                         <button
                           type="button"
                           onClick={() => {
-                            const expiredNow = Boolean(
-                              rep.isExpired ||
-                                (rep.expiryDate && rep.expiryDate < getTodayWibIsoManager()),
-                            );
                             const sug = (rep.gudangSuggestion || '').toUpperCase();
+                            let initialDecision: ManagerDecision = 'DISCOUNT';
+                            if (isRepExpired) {
+                              initialDecision = sug.includes('RETUR') ? 'RETURN_SUPPLIER' : 'DESTROY';
+                            } else if (sug.includes('MUSNAH') || sug.includes('DISPOSE') || sug.includes('WRITE-OFF')) {
+                              initialDecision = 'DESTROY';
+                            } else if (sug.includes('RETUR') || sug.includes('RETURN')) {
+                              initialDecision = 'RETURN_SUPPLIER';
+                            } else if (sug.includes('PINDAH') || sug.includes('RAK DEPAN') || sug.includes('RELOCATE')) {
+                              initialDecision = 'DISPLAY_FRONT';
+                            } else {
+                              initialDecision = 'DISCOUNT';
+                            }
+
                             setSelectedFefo(rep);
                             setFefoDecisionError(null);
+                            setManagerFefoNote('');
                             setApprovedDiscountPct(Number(rep.suggestedDiscountPct) || 30);
-                            if (expiredNow) {
-                              setFefoDecision(sug.includes('RETUR') ? 'RETURN_SUPPLIER' : 'DESTROY');
-                            } else if (sug.includes('MUSNAH') || sug.includes('DISPOSE') || sug.includes('WRITE-OFF')) {
-                              setFefoDecision('DESTROY');
-                            } else if (sug.includes('RETUR') || sug.includes('RETURN')) {
-                              setFefoDecision('RETURN_SUPPLIER');
-                            } else if (sug.includes('PINDAH') || sug.includes('RAK DEPAN') || sug.includes('RELOCATE')) {
-                              setFefoDecision('DISPLAY_FRONT');
-                            } else {
-                              setFefoDecision('DISCOUNT');
-                            }
+                            setFefoDecision(initialDecision);
+                            setDecisionExecutedQty(String(rep.currentBatchQty));
+                            setDecisionRemainingExpiryDate('');
+                            setExecuteImmediately(
+                              isRepExpired &&
+                                (initialDecision === 'DESTROY' ||
+                                  initialDecision === 'RETURN_SUPPLIER'),
+                            );
                           }}
                           style={{
                             padding: '9px 18px',
                             borderRadius: 10,
                             border: 'none',
-                            background: '#ea580c',
+                            background: isRepExpired ? '#dc2626' : '#ea580c',
                             color: '#ffffff',
                             fontSize: '0.82rem',
                             fontWeight: 800,
@@ -1907,11 +2028,15 @@ export default function GudangApprovalPage() {
                             display: 'flex',
                             alignItems: 'center',
                             gap: 6,
-                            boxShadow: '0 2px 6px rgba(234, 88, 12, 0.25)',
+                            boxShadow: isRepExpired
+                              ? '0 2px 6px rgba(220, 38, 38, 0.25)'
+                              : '0 2px 6px rgba(234, 88, 12, 0.25)',
                           }}
                         >
                           <Zap size={15} />
-                          <span>Tetapkan Keputusan Manager</span>
+                          <span>
+                            {isRepExpired ? 'Proses Barang Kedaluwarsa' : 'Tetapkan Keputusan'}
+                          </span>
                         </button>
                       </div>
                     )}
@@ -2360,7 +2485,7 @@ export default function GudangApprovalPage() {
                         return (
                           <div key={it.productId} style={{ background: '#ffffff', padding: '10px 12px', borderRadius: 8, border: '1px solid #ddd6fe' }}>
                             <div style={{ fontWeight: 800, fontSize: '0.84rem', color: '#0f172a', marginBottom: 6 }}>
-                              {it.productName} ({it.qty} {it.productUnit || 'pcs'} &bull; ED: {it.expiryDate || '—'})
+                              {it.productName} ({it.qty} {it.productUnit || 'pcs'} &bull; Kedaluwarsa: {it.expiryDate || '—'})
                             </div>
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                               <div>
@@ -2414,7 +2539,7 @@ export default function GudangApprovalPage() {
                   placeholder={
                     actionType === 'REVISI'
                       ? 'Contoh: Jumlah barang fisik tidak sesuai surat jalan, tolong hitung ulang batch 2.'
-                      : 'Contoh: Kemasan basah dan sobek parah, supplier sepakat untuk retur total.'
+                      : 'Contoh: Kemasan basah dan sobek parah, pemasok sepakat untuk retur total.'
                   }
                   value={actionNote}
                   onChange={(e) => setActionNote(e.target.value)}
@@ -2493,243 +2618,405 @@ export default function GudangApprovalPage() {
       )}
 
       {/* ── MODAL KEPUTUSAN PENANGANAN STOK & DISKON ── */}
-      {selectedFefo && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.7)',
-            backdropFilter: 'blur(4px)',
-            zIndex: 1100,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-          }}
-          onClick={() => !submittingFefoDecision && setSelectedFefo(null)}
-        >
+      {selectedFefo && (() => {
+        const isSelectedExpired = Boolean(
+          selectedFefo.isExpired ||
+            (selectedFefo.expiryDate && selectedFefo.expiryDate < getTodayWib()),
+        );
+        const isDisposalDecision =
+          fefoDecision === 'DESTROY' || fefoDecision === 'RETURN_SUPPLIER';
+        const parsedDecisionQty = Number(decisionExecutedQty);
+        const remainingQtyAfterDecision =
+          Number.isInteger(parsedDecisionQty) &&
+          parsedDecisionQty >= 1 &&
+          parsedDecisionQty < selectedFefo.currentBatchQty
+            ? selectedFefo.currentBatchQty - parsedDecisionQty
+            : 0;
+        const isDirectRunActive = executeImmediately && isDisposalDecision;
+
+        return (
           <div
+            role="dialog"
+            aria-modal="true"
             style={{
-              backgroundColor: '#ffffff',
-              borderRadius: 16,
-              maxWidth: 500,
-              width: '100%',
-              maxHeight: '90dvh',
-              overflowY: 'auto',
-              padding: '24px 22px',
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.7)',
+              backdropFilter: 'blur(4px)',
+              zIndex: 1100,
               display: 'flex',
-              flexDirection: 'column',
-              gap: 16,
-              boxShadow: '0 25px 30px -5px rgba(0,0,0,0.2)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
             }}
-            onClick={(e) => e.stopPropagation()}
+            onClick={() => !submittingFefoDecision && setSelectedFefo(null)}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div
+            <div
+              style={{
+                backgroundColor: '#ffffff',
+                borderRadius: 16,
+                maxWidth: 520,
+                width: '100%',
+                maxHeight: '90dvh',
+                overflowY: 'auto',
+                padding: '24px 22px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 16,
+                boxShadow: '0 25px 30px -5px rgba(0,0,0,0.2)',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 10,
+                      background: isSelectedExpired ? '#fee2e2' : '#ffedd5',
+                      color: isSelectedExpired ? '#dc2626' : '#ea580c',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <ShieldCheck size={22} />
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
+                      Keputusan Penanganan Stok
+                    </h3>
+                    <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b' }}>
+                      Tetapkan diskon cepat, pajang di rak depan, retur ke pemasok, atau pemusnahan.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Tutup modal keputusan"
+                  disabled={submittingFefoDecision}
+                  onClick={() => setSelectedFefo(null)}
                   style={{
-                    width: 40,
-                    height: 40,
-                    borderRadius: 10,
-                    background: '#ffedd5',
-                    color: '#ea580c',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
+                    background: 'none',
+                    border: 'none',
+                    cursor: submittingFefoDecision ? 'not-allowed' : 'pointer',
+                    color: '#64748b',
+                    opacity: submittingFefoDecision ? 0.5 : 1,
                   }}
                 >
-                  <ShieldCheck size={22} />
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Ringkasan Produk */}
+              <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: 10, fontSize: '0.8rem' }}>
+                <div style={{ fontWeight: 800, color: '#0f172a' }}>{selectedFefo.productName}</div>
+                <div style={{ color: '#64748b', marginTop: 2 }}>
+                  Batch: {selectedFefo.batchCode} • Kedaluwarsa: {selectedFefo.expiryDate} • Sisa Stok: {selectedFefo.currentBatchQty} {selectedFefo.productUnit}
                 </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
-                    Keputusan Penanganan Stok
-                  </h3>
-                  <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b' }}>
-                    Tetapkan diskon obral, pindah rak depan, retur, atau pemusnahan.
+                {selectedFefo.physicalCondition || selectedFefo.gudangSuggestion ? (
+                  <div style={{ color: '#047857', marginTop: 4, fontStyle: 'italic' }}>
+                    Laporan Gudang: &quot;{selectedFefo.physicalCondition || '—'}&quot;
+                    {selectedFefo.gudangSuggestion ? ` (${selectedFefo.gudangSuggestion})` : ''}
+                  </div>
+                ) : (
+                  <div style={{ color: '#64748b', marginTop: 4 }}>
+                    Peringatan otomatis sistem (belum diperiksa petugas gudang).
+                  </div>
+                )}
+              </div>
+
+              {/* Peringatan Keras Jika Batch Sudah Kedaluwarsa */}
+              {isSelectedExpired && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: '#fef2f2',
+                    border: '1.5px solid #ef4444',
+                    color: '#991b1b',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  Batch ini sudah melewati tanggal kedaluwarsa ({selectedFefo.expiryDate}). Opsi Diskon Cepat dan Pajang di Rak Depan dikunci otomatis; pilih <strong>Musnahkan</strong> atau <strong>Retur ke Pemasok</strong>.
+                </div>
+              )}
+
+              {/* Pilihan Keputusan */}
+              <div>
+                <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                  Pilih Keputusan *
+                </label>
+                <select
+                  className="form-select"
+                  value={fefoDecision}
+                  onChange={(e) => {
+                    const next = e.target.value as ManagerDecision;
+                    setFefoDecision(next);
+                    if (next === 'DESTROY' || next === 'RETURN_SUPPLIER') {
+                      if (!decisionExecutedQty) {
+                        setDecisionExecutedQty(String(selectedFefo.currentBatchQty));
+                      }
+                      if (isSelectedExpired) {
+                        setExecuteImmediately(true);
+                      }
+                    } else {
+                      setExecuteImmediately(false);
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    fontSize: '0.85rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  {!isSelectedExpired && (
+                    <>
+                      <option value="DISCOUNT">Setujui Diskon Cepat (Otomatis Buat Barcode Diskon)</option>
+                      <option value="DISPLAY_FRONT">Pajang di Rak Depan Kasir (Harga Normal)</option>
+                    </>
+                  )}
+                  <option value="DESTROY">Musnahkan (Kurangi / Nolkan Stok)</option>
+                  <option value="RETURN_SUPPLIER">Retur ke Pemasok (Kurangi / Nolkan Stok)</option>
+                  <option value="HOLD">Tahan Sementara (Pantau Kondisi)</option>
+                </select>
+              </div>
+
+              {/* Opsi Jalankan Langsung & Jumlah Parsial untuk Musnahkan / Retur ke Pemasok */}
+              {isDisposalDecision && (
+                <div
+                  style={{
+                    background: '#fff7ed',
+                    border: '1px solid #fed7aa',
+                    borderRadius: 10,
+                    padding: '12px 14px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 12,
+                  }}
+                >
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      cursor: 'pointer',
+                      fontSize: '0.82rem',
+                      color: '#9a3412',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={executeImmediately}
+                      onChange={(e) => {
+                        setExecuteImmediately(e.target.checked);
+                        if (e.target.checked && !decisionExecutedQty) {
+                          setDecisionExecutedQty(String(selectedFefo.currentBatchQty));
+                        }
+                      }}
+                      style={{
+                        marginTop: 2,
+                        width: 17,
+                        height: 17,
+                        accentColor: '#dc2626',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span>
+                      <strong style={{ display: 'block', color: '#7c2d12' }}>
+                        Setujui dan jalankan langsung (potong stok sekarang)
+                      </strong>
+                      <span style={{ fontSize: '0.74rem', color: '#9a3412' }}>
+                        Stok batch dan total stok produk langsung dikurangi dalam satu langkah tanpa menunggu konfirmasi petugas gudang.
+                      </span>
+                    </span>
+                  </label>
+
+                  {executeImmediately && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4, borderTop: '1px dashed #fdba74' }}>
+                      <div>
+                        <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                          Jumlah Unit yang Diproses *
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={selectedFefo.currentBatchQty}
+                          step={1}
+                          value={decisionExecutedQty}
+                          onChange={(e) => setDecisionExecutedQty(e.target.value)}
+                          style={{
+                            width: '100%',
+                            padding: '9px 12px',
+                            borderRadius: 8,
+                            border: '1px solid #cbd5e1',
+                            fontSize: '0.88rem',
+                            fontWeight: 700,
+                            background: '#ffffff',
+                            boxSizing: 'border-box',
+                          }}
+                        />
+                        <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: 4 }}>
+                          Tersedia di batch ini: <strong>{selectedFefo.currentBatchQty} {selectedFefo.productUnit}</strong>
+                        </div>
+                      </div>
+
+                      {remainingQtyAfterDecision > 0 && (
+                        <div>
+                          <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                            Tanggal Kedaluwarsa Sisa Stok (opsional)
+                          </label>
+                          <input
+                            type="date"
+                            min={getOffsetDateWib(1)}
+                            value={decisionRemainingExpiryDate}
+                            onChange={(e) => setDecisionRemainingExpiryDate(e.target.value)}
+                            style={{
+                              width: '100%',
+                              padding: '9px 12px',
+                              borderRadius: 8,
+                              border: '1px solid #cbd5e1',
+                              fontSize: '0.85rem',
+                              background: '#ffffff',
+                              boxSizing: 'border-box',
+                            }}
+                          />
+                          <div style={{ fontSize: '0.74rem', color: '#047857', marginTop: 4, lineHeight: 1.4 }}>
+                            Isi jika sisa <strong>{remainingQtyAfterDecision} {selectedFefo.productUnit}</strong> masih layak jual dengan tanggal kedaluwarsa lebih baru.
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Jika Keputusan DISCOUNT & BELUM expired: Input Persentase & Preview Barcode */}
+              {fefoDecision === 'DISCOUNT' && !isSelectedExpired && (
+                <div style={{ background: '#fef2f2', padding: '12px 14px', borderRadius: 10, border: '1px solid #fecaca' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#991b1b' }}>
+                      Besaran Diskon Disetujui:
+                    </span>
+                    <span style={{ fontSize: '1.1rem', fontWeight: 900, color: '#dc2626' }}>
+                      Diskon {approvedDiscountPct}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={80}
+                    step={5}
+                    value={approvedDiscountPct}
+                    onChange={(e) => setApprovedDiscountPct(Number(e.target.value))}
+                    style={{ width: '100%', accentColor: '#dc2626' }}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginTop: 4 }}>
+                    <span style={{ color: '#64748b' }}>Harga Awal: {formatRupiah(selectedFefo.sellingPrice)}</span>
+                    <span style={{ fontWeight: 800, color: '#dc2626' }}>
+                      Harga Baru: {formatRupiah(computeFefoDiscountedPrice(Number(selectedFefo.sellingPrice), approvedDiscountPct))}
+                    </span>
+                  </div>
+                  <p style={{ margin: '8px 0 0', fontSize: '0.7rem', color: '#7f1d1d', lineHeight: 1.4 }}>
+                    * Sistem otomatis membuat kode barcode diskon khusus untuk dipindai di kasir.
                   </p>
                 </div>
-              </div>
-              <button
-                type="button"
-                aria-label="Tutup modal keputusan"
-                onClick={() => setSelectedFefo(null)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
-              >
-                <X size={18} />
-              </button>
-            </div>
+              )}
 
-            {/* Ringkasan Produk */}
-            <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: 10, fontSize: '0.8rem' }}>
-              <div style={{ fontWeight: 800, color: '#0f172a' }}>{selectedFefo.productName}</div>
-              <div style={{ color: '#64748b', marginTop: 2 }}>
-                Batch: {selectedFefo.batchCode} • ED: {selectedFefo.expiryDate} • Sisa: {selectedFefo.currentBatchQty} {selectedFefo.productUnit}
-              </div>
-              <div style={{ color: '#047857', marginTop: 4, fontStyle: 'italic' }}>
-                Laporan Gudang: &quot;{selectedFefo.physicalCondition}&quot; ({selectedFefo.gudangSuggestion})
-              </div>
-            </div>
-
-            {/* Peringatan Keras Jika Batch Sudah Kedaluwarsa */}
-            {(selectedFefo.isExpired || (selectedFefo.expiryDate && selectedFefo.expiryDate < getTodayWibIsoManager())) && (
-              <div
-                role="alert"
-                style={{
-                  padding: '10px 12px',
-                  borderRadius: 8,
-                  background: '#fef2f2',
-                  border: '1.5px solid #ef4444',
-                  color: '#991b1b',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                }}
-              >
-                BATCH SUDAH KEDALUWARSA (ED: {selectedFefo.expiryDate}). Opsi Diskon &amp; Rak Depan dikunci otomatis; pilih <strong>Pemusnahan</strong> atau <strong>Retur Supplier</strong> agar stok dinolkan.
-              </div>
-            )}
-
-            {/* Pilihan Keputusan */}
-            <div>
-              <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
-                Pilih Keputusan *
-              </label>
-              <select
-                className="form-select"
-                value={fefoDecision}
-                onChange={(e) => setFefoDecision(e.target.value as ManagerDecision)}
-                style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  borderRadius: 8,
-                  border: '1px solid #cbd5e1',
-                  fontSize: '0.85rem',
-                  fontWeight: 700,
-                }}
-              >
-                {!(selectedFefo.isExpired || (selectedFefo.expiryDate && selectedFefo.expiryDate < getTodayWibIsoManager())) && (
-                  <>
-                    <option value="DISCOUNT">Setujui Diskon Obral (Otomatis Buat Barcode Diskon)</option>
-                    <option value="DISPLAY_FRONT">Pindahkan ke Rak Depan Kasir (Jual Normal)</option>
-                  </>
-                )}
-                <option value="DESTROY">Setujui Pemusnahan (Tarik &amp; Nolkan Stok)</option>
-                <option value="RETURN_SUPPLIER">Setujui Retur ke Supplier (Tarik &amp; Nolkan Stok)</option>
-                <option value="HOLD">Tahan Sementara (Pantau Kondisi)</option>
-              </select>
-            </div>
-
-            {/* Jika Keputusan DISCOUNT & BELUM expired: Input Persentase & Preview Barcode */}
-            {fefoDecision === 'DISCOUNT' &&
-              !(selectedFefo.isExpired || (selectedFefo.expiryDate && selectedFefo.expiryDate < getTodayWibIsoManager())) && (
-              <div style={{ background: '#fef2f2', padding: '12px 14px', borderRadius: 10, border: '1px solid #fecaca' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#991b1b' }}>
-                    Besaran Diskon Disetujui:
-                  </span>
-                  <span style={{ fontSize: '1.1rem', fontWeight: 900, color: '#dc2626' }}>
-                    {approvedDiscountPct}% OFF
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={10}
-                  max={80}
-                  step={5}
-                  value={approvedDiscountPct}
-                  onChange={(e) => setApprovedDiscountPct(Number(e.target.value))}
-                  style={{ width: '100%', accentColor: '#dc2626' }}
+              {/* Catatan / Instruksi Tambahan */}
+              <div>
+                <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                  {isDirectRunActive
+                    ? 'Catatan Pelaksanaan (Opsional)'
+                    : 'Instruksi Pengelola ke Petugas Gudang (Opsional)'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={managerFefoNote}
+                  onChange={(e) => setManagerFefoNote(e.target.value)}
+                  placeholder={
+                    isDirectRunActive
+                      ? 'Misal: Produk kedaluwarsa sudah ditarik dari rak dan dimusnahkan.'
+                      : 'Misal: Tempel stiker diskon dan pajang di rak depan dekat kasir.'
+                  }
+                  style={{
+                    width: '100%',
+                    padding: 8,
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    fontSize: '0.82rem',
+                    fontFamily: 'inherit',
+                  }}
                 />
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginTop: 4 }}>
-                  <span style={{ color: '#64748b' }}>Harga Awal: {formatRupiah(selectedFefo.sellingPrice)}</span>
-                  <span style={{ fontWeight: 800, color: '#dc2626' }}>
-                    Harga Baru: {formatRupiah(computeFefoDiscountedPrice(Number(selectedFefo.sellingPrice), approvedDiscountPct))}
-                  </span>
+              </div>
+
+              {fefoDecisionError && (
+                <div style={{ padding: '8px 12px', borderRadius: 8, background: '#fee2e2', color: '#991b1b', fontSize: '0.8rem' }}>
+                  {fefoDecisionError}
                 </div>
-                <p style={{ margin: '8px 0 0', fontSize: '0.7rem', color: '#7f1d1d', lineHeight: 1.4 }}>
-                  * Sistem otomatis membuat kode barcode diskon khusus untuk dipindai di kasir.
-                </p>
+              )}
+
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
+                <button
+                  type="button"
+                  disabled={submittingFefoDecision}
+                  onClick={() => setSelectedFefo(null)}
+                  style={{
+                    padding: '9px 16px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    cursor: submittingFefoDecision ? 'not-allowed' : 'pointer',
+                    opacity: submittingFefoDecision ? 0.6 : 1,
+                  }}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingFefoDecision}
+                  onClick={handleExecuteFefoDecision}
+                  style={{
+                    padding: '9px 18px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: isDirectRunActive ? '#dc2626' : '#ea580c',
+                    color: '#ffffff',
+                    fontSize: '0.82rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  {submittingFefoDecision ? (
+                    <>
+                      <RefreshCw size={14} className="spin-icon" />
+                      <span>Memproses...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck size={16} />
+                      <span>{isDirectRunActive ? 'Setujui & Jalankan Langsung' : 'Simpan Keputusan'}</span>
+                    </>
+                  )}
+                </button>
               </div>
-            )}
-
-            {/* Catatan / Instruksi Tambahan */}
-            <div>
-              <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
-                Instruksi Manager ke Petugas Gudang (Opsional)
-              </label>
-              <textarea
-                rows={2}
-                value={managerFefoNote}
-                onChange={(e) => setManagerFefoNote(e.target.value)}
-                placeholder="Misal: Tempel stiker diskon di rak obral depan pintu masuk..."
-                style={{
-                  width: '100%',
-                  padding: 8,
-                  borderRadius: 8,
-                  border: '1px solid #cbd5e1',
-                  fontSize: '0.82rem',
-                  fontFamily: 'inherit',
-                }}
-              />
-            </div>
-
-            {fefoDecisionError && (
-              <div style={{ padding: '8px 12px', borderRadius: 8, background: '#fee2e2', color: '#991b1b', fontSize: '0.8rem' }}>
-                {fefoDecisionError}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
-              <button
-                type="button"
-                onClick={() => setSelectedFefo(null)}
-                style={{
-                  padding: '9px 16px',
-                  borderRadius: 8,
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  fontSize: '0.82rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={submittingFefoDecision}
-                onClick={handleExecuteFefoDecision}
-                style={{
-                  padding: '9px 18px',
-                  borderRadius: 8,
-                  border: 'none',
-                  background: '#ea580c',
-                  color: '#ffffff',
-                  fontSize: '0.82rem',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                {submittingFefoDecision ? (
-                  <>
-                    <RefreshCw size={14} className="spin-icon" />
-                    <span>Memproses...</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck size={16} />
-                    <span>Simpan Keputusan</span>
-                  </>
-                )}
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ── MODAL TAMBAH / EDIT SUPPLIER (FASE 5) ── */}
       {isSupplierModalOpen && (
@@ -2899,7 +3186,7 @@ export default function GudangApprovalPage() {
                 </label>
                 <input
                   type="text"
-                  placeholder="Contoh: Retur maksimal H-3 sebelum expired, tempo 14 hari"
+                  placeholder="Contoh: Retur maksimal H-3 sebelum kedaluwarsa, tempo 14 hari"
                   value={supplierForm.notes}
                   onChange={(e) => setSupplierForm({ ...supplierForm, notes: e.target.value })}
                   style={{

@@ -1330,6 +1330,7 @@ export const productConditionReports = pgTable(
       .references(() => stockBatches.id, { onDelete: 'cascade' }),
     alertLevel: alertLevelEnum('alert_level').notNull(),
     qtyAtAlert: integer('qty_at_alert').notNull(),
+    executedQty: integer('executed_qty'),
     daysRemainingAtAlert: integer('days_remaining_at_alert'),
     status: conditionReportStatusEnum('status').notNull().default('ALERT_ONLY'),
 
@@ -1353,7 +1354,9 @@ export const productConditionReports = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    unique('uq_condition_report_batch').on(table.batchId),
+    uniqueIndex('uq_condition_report_batch_open')
+      .on(table.batchId)
+      .where(sql`status NOT IN ('EXECUTED', 'CLOSED')`),
     index('idx_cond_reports_status_alert').on(table.status, table.alertLevel, table.daysRemainingAtAlert),
     index('idx_cond_reports_batch_status').on(table.batchId, table.status),
   ],

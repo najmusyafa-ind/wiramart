@@ -826,6 +826,8 @@ export async function getCashierDailyRecap(
       reasonUpper.includes('RETURN_SUPPLIER') ||
       reasonUpper.includes('BASI') ||
       reasonUpper.includes('EXPIRED') ||
+      reasonUpper.includes('KEDALUWARSA') ||
+      reasonUpper.includes('PEMUSNAHAN') ||
       reasonUpper.includes('DAMAGED');
     if (isReturnOrCutoff) {
       const prev = returnedMap.get(adj.productId) ?? 0;

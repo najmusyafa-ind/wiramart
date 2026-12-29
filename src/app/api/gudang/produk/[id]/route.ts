@@ -9,7 +9,7 @@
 import { randomInt } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import {
   admins,
@@ -24,27 +24,13 @@ import {
 } from '@/lib/db/schema';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { getOffsetDateWib, getTodayWib } from '@/lib/utils/helpers';
+import { isValidCalendarDate } from '@/lib/services/fefoAlertService';
 
 type FefoAlertLevel = (typeof productConditionReports.$inferInsert)['alertLevel'];
 
 export const runtime = 'nodejs';
 
 type Context = { params: Promise<{ id: string }> };
-
-function isValidCalendarDate(dateStr: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
-  const [yStr, mStr, dStr] = dateStr.split('-');
-  const y = Number(yStr);
-  const m = Number(mStr);
-  const d = Number(dStr);
-  if (y < 2020 || y > 2040 || m < 1 || m > 12 || d < 1 || d > 31) return false;
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return (
-    dt.getUTCFullYear() === y &&
-    dt.getUTCMonth() === m - 1 &&
-    dt.getUTCDate() === d
-  );
-}
 
 function diffDaysFromToday(expiryDateStr: string, todayStr: string): number {
   const todayMs = new Date(`${todayStr}T00:00:00Z`).getTime();
@@ -70,7 +56,7 @@ function classifyFefoAlertLevel(daysRemaining: number): FefoAlertLevel {
 const NullableExpiryDateSchema = z
   .string()
   .trim()
-  .refine((val) => isValidCalendarDate(val), {
+  .refine((val) => isValidCalendarDate(val, { minYear: 2020, maxYear: 2040 }), {
     message: 'Tanggal kedaluwarsa tidak valid (gunakan format YYYY-MM-DD, tahun 2020–2040)',
   })
   .nullable();
@@ -221,7 +207,12 @@ async function syncFefoRelationsForBatches(
         managerDecision: productConditionReports.managerDecision,
       })
       .from(productConditionReports)
-      .where(eq(productConditionReports.batchId, b.id))
+      .where(
+        and(
+          eq(productConditionReports.batchId, b.id),
+          notInArray(productConditionReports.status, ['EXECUTED', 'CLOSED']),
+        ),
+      )
       .limit(1);
 
     // Kasus 1: Stok batch 0 -> tutup alert terbuka & matikan diskon
@@ -229,7 +220,8 @@ async function syncFefoRelationsForBatches(
       await syncLinkedBatchDiscounts(tx, b.id, 0, now);
       if (
         existingReport &&
-        ['ALERT_ONLY', 'SUBMITTED', 'MANAGER_REVIEW', 'APPROVED'].includes(existingReport.status)
+        existingReport.status !== 'EXECUTED' &&
+        existingReport.status !== 'CLOSED'
       ) {
         await tx
           .update(productConditionReports)
@@ -285,18 +277,43 @@ async function syncFefoRelationsForBatches(
     }
 
     if (!existingReport) {
-      await tx.insert(productConditionReports).values({
-        batchId: b.id,
-        alertLevel,
-        qtyAtAlert: b.currentQty,
-        daysRemainingAtAlert: daysRemaining,
-        status: 'ALERT_ONLY',
-      });
-    } else if (existingReport.status === 'ALERT_ONLY' || existingReport.status === 'CLOSED') {
+      if (!isAlreadyExpired) {
+        const [latestExecuted] = await tx
+          .select({ managerDecision: productConditionReports.managerDecision })
+          .from(productConditionReports)
+          .where(
+            and(
+              eq(productConditionReports.batchId, b.id),
+              eq(productConditionReports.status, 'EXECUTED'),
+            ),
+          )
+          .orderBy(desc(productConditionReports.executedAt), desc(productConditionReports.createdAt))
+          .limit(1);
+
+        if (
+          latestExecuted &&
+          (latestExecuted.managerDecision === 'DISCOUNT' ||
+            latestExecuted.managerDecision === 'DISPLAY_FRONT')
+        ) {
+          continue;
+        }
+      }
+
+      await tx
+        .insert(productConditionReports)
+        .values({
+          batchId: b.id,
+          alertLevel: isAlreadyExpired ? 'H1_KRITIS' : alertLevel,
+          qtyAtAlert: b.currentQty,
+          daysRemainingAtAlert: daysRemaining,
+          status: 'ALERT_ONLY',
+        })
+        .onConflictDoNothing()
+        .returning({ id: productConditionReports.id });
+    } else if (existingReport.status === 'ALERT_ONLY') {
       await tx
         .update(productConditionReports)
         .set({
-          status: 'ALERT_ONLY',
           alertLevel,
           qtyAtAlert: b.currentQty,
           daysRemainingAtAlert: daysRemaining,
@@ -318,7 +335,7 @@ async function syncFefoRelationsForBatches(
           managerDecision: null,
           approvedDiscountPct: null,
           managerNote:
-            '[AUTO-BLOKIR EXPIRED] Tanggal kedaluwarsa batch sudah terlewat. Diskon dinonaktifkan otomatis; wajib tarik & musnahkan/retur.',
+            '[BLOKIR OTOMATIS KEDALUWARSA] Tanggal kedaluwarsa batch sudah terlewat. Diskon dinonaktifkan otomatis; wajib ditarik dan dimusnahkan atau diretur ke pemasok.',
           updatedAt: now,
         })
         .where(eq(productConditionReports.id, existingReport.id));
@@ -621,8 +638,8 @@ export async function PATCH(req: NextRequest, ctx: Context) {
       const uniqueTouched = Array.from(new Set(touchedBatchIds));
       const linkedBatchId = uniqueTouched.length === 1 ? uniqueTouched[0] : null;
       const expirySuffix =
-        expiryChangeNotes.length > 0 ? ` | Exp: ${expiryChangeNotes.join('; ')}` : '';
-      const prefix = stockChanged ? 'EDIT PRODUK GUDANG' : 'EDIT EXPIRED GUDANG';
+        expiryChangeNotes.length > 0 ? ` | Kedaluwarsa: ${expiryChangeNotes.join('; ')}` : '';
+      const prefix = stockChanged ? 'EDIT PRODUK GUDANG' : 'UBAH KEDALUWARSA GUDANG';
       const baseNote = data.reason
         ? data.reason
         : stockChanged
@@ -651,7 +668,7 @@ export async function PATCH(req: NextRequest, ctx: Context) {
   return apiOk({
     message:
       txResult.expiryUpdatedCount > 0
-        ? `Produk "${txResult.product.name}" & ${txResult.expiryUpdatedCount} tanggal expired batch berhasil diperbarui.`
+        ? `Produk "${txResult.product.name}" & ${txResult.expiryUpdatedCount} tanggal kedaluwarsa batch berhasil diperbarui.`
         : `Produk "${txResult.product.name}" berhasil diperbarui.`,
     product: txResult.product,
     expiryUpdatedCount: txResult.expiryUpdatedCount,
@@ -715,7 +732,7 @@ export async function DELETE(req: NextRequest, ctx: Context) {
               productConditionReports.batchId,
               allProductBatches.map((b) => b.id),
             ),
-            inArray(productConditionReports.status, ['ALERT_ONLY', 'SUBMITTED', 'MANAGER_REVIEW', 'APPROVED']),
+            notInArray(productConditionReports.status, ['EXECUTED', 'CLOSED']),
           ),
         );
     }

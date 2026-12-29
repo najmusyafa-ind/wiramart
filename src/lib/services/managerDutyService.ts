@@ -5,7 +5,7 @@
 // STANDAR: Zero-Trust Layer Decoupling, ACID Audit, Idempotent Operations
 // =============================================================
 
-import { eq, and, gte, lt, sql, desc } from 'drizzle-orm';
+import { eq, and, gte, lt, sql, desc, inArray } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import {
   managerDutyLog,
@@ -308,16 +308,22 @@ export class ManagerDutyService {
       .from(discountPolicies)
       .where(eq(discountPolicies.isActive, true));
 
+    const startIso = start.toISOString();
+    const endExclusiveIso = endExclusive.toISOString();
+    const effectiveActionAt = sql`COALESCE(${productConditionReports.executedAt}, ${productConditionReports.decidedAt})`;
+
     const fefoDecisions = await db
       .select({
         decision: productConditionReports.managerDecision,
-        qty: productConditionReports.qtyAtAlert,
+        qty: sql<number>`COALESCE(${productConditionReports.executedQty}, ${productConditionReports.qtyAtAlert})::int`,
       })
       .from(productConditionReports)
       .where(
         and(
-          gte(productConditionReports.decidedAt, start),
-          lt(productConditionReports.decidedAt, endExclusive),
+          eq(productConditionReports.status, 'EXECUTED'),
+          inArray(productConditionReports.managerDecision, ['DESTROY', 'RETURN_SUPPLIER']),
+          sql`${effectiveActionAt} >= ${startIso}::timestamptz`,
+          sql`${effectiveActionAt} < ${endExclusiveIso}::timestamptz`,
         ),
       );
 

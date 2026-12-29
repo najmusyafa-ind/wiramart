@@ -159,7 +159,7 @@ export default function LaporanMutasiStokSection() {
     if (!reportData || reportData.items.length === 0) return;
     setExportingExcel(true);
     try {
-      const wb = await createWiramartWorkbook('Manager Gudang - Mutasi Stok');
+      const wb = await createWiramartWorkbook('Pengelola Gudang - Mutasi Stok');
       const ws = wb.addWorksheet('Mutasi Stok Gudang');
 
       const mutasiCols = [
@@ -168,14 +168,14 @@ export default function LaporanMutasiStokSection() {
         { header: 'Kategori', width: 16, align: 'center' as const },
         { header: 'Satuan', width: 10, align: 'center' as const },
         { header: 'Stok Awal', width: 12, align: 'right' as const, fmt: EXCEL_FMT.INT },
-        { header: 'Masuk (Supplier)', width: 15, align: 'right' as const, fmt: EXCEL_FMT.INT },
+        { header: 'Masuk (Pemasok)', width: 16, align: 'right' as const, fmt: EXCEL_FMT.INT },
         { header: 'Nilai HPP Masuk (Rp)', width: 21, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
         { header: 'Keluar (Kasir)', width: 14, align: 'right' as const, fmt: EXCEL_FMT.INT },
         { header: 'Total Bruto Keluar (Rp)', width: 21, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-        { header: 'Promo FEFO', width: 13, align: 'right' as const, fmt: EXCEL_FMT.INT },
+        { header: 'Diskon Kedaluwarsa', width: 18, align: 'right' as const, fmt: EXCEL_FMT.INT },
         { header: 'Musnah / Kedaluwarsa', width: 18, align: 'right' as const, fmt: EXCEL_FMT.INT },
         { header: 'Kerugian Musnah (Rp)', width: 21, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
-        { header: 'Retur Supplier', width: 14, align: 'right' as const, fmt: EXCEL_FMT.INT },
+        { header: 'Retur ke Pemasok', width: 16, align: 'right' as const, fmt: EXCEL_FMT.INT },
         { header: 'Stok Akhir', width: 14, align: 'right' as const, fmt: EXCEL_FMT.INT },
       ];
 
@@ -185,7 +185,7 @@ export default function LaporanMutasiStokSection() {
 
       styleBannerBlock(ws, {
         title: 'LAPORAN REKONSILIASI MUTASI STOK GUDANG & KASIR — WIRAMART UNPERBA',
-        subtitle: `Periode: ${startDate} s/d ${endDate} • Dicetak: ${formatWibDateTime()} WIB • Stok Akhir = Stok Awal + Masuk - Keluar - Musnah - Retur`,
+        subtitle: `Periode: ${startDate} s.d. ${endDate} • Dicetak: ${formatWibDateTime()} WIB • Stok Akhir = Stok Awal + Masuk - Keluar - Musnah - Retur`,
         endCol: mutasiCols.length,
         titleRow: 1,
         subtitleRow: 2,
@@ -332,14 +332,14 @@ export default function LaporanMutasiStokSection() {
       'Kategori',
       'Satuan',
       'Stok Awal',
-      'Masuk (Supplier ACC)',
+      'Masuk (Pemasok)',
       'Nilai HPP Masuk (Rp)',
       'Keluar (Kasir)',
       'Total Bruto Keluar (Rp)',
-      'Promo FEFO',
+      'Diskon Kedaluwarsa',
       'Musnah / Kedaluwarsa',
-      'Nilai Kerugian Musnah (Rp)',
-      'Retur Supplier',
+      'Kerugian Musnah (Rp)',
+      'Retur ke Pemasok',
       'Stok Akhir',
     ];
 
@@ -522,7 +522,7 @@ export default function LaporanMutasiStokSection() {
                 }}
                 style={{ width: 145, minHeight: 34, padding: '4px 8px', fontSize: '0.78rem' }}
               />
-              <span style={{ color: '#94a3b8', fontSize: '0.78rem' }}>s/d</span>
+              <span style={{ color: '#94a3b8', fontSize: '0.78rem' }}>s.d.</span>
               <input
                 type="date"
                 className="form-input"
@@ -550,7 +550,7 @@ export default function LaporanMutasiStokSection() {
         <div className="rep-kpi-grid" style={{ marginBottom: 0 }}>
           <div className="rep-kpi">
             <div className="rep-kpi__top">
-              <span className="rep-kpi__label">Barang Masuk</span>
+              <span className="rep-kpi__label">Masuk (Pemasok)</span>
               <PackageCheck size={15} color="#15803d" />
             </div>
             <div className="rep-kpi__val" style={{ color: '#15803d' }}>+{summary.totalQtyIn} pcs</div>
@@ -568,11 +568,11 @@ export default function LaporanMutasiStokSection() {
 
           <div className="rep-kpi">
             <div className="rep-kpi__top">
-              <span className="rep-kpi__label">Musnah</span>
+              <span className="rep-kpi__label">Musnah / Kedaluwarsa</span>
               <Trash2 size={15} color="#dc2626" />
             </div>
             <div className="rep-kpi__val" style={{ color: '#b91c1c' }}>-{summary.totalDestroyedQty} pcs</div>
-            <div className="rep-kpi__sub" style={{ color: '#dc2626' }}>Rugi {formatRupiah(summary.totalLossAmount)}</div>
+            <div className="rep-kpi__sub" style={{ color: '#dc2626' }}>Kerugian Musnah {formatRupiah(summary.totalLossAmount)}</div>
           </div>
 
           <div className="rep-kpi">
@@ -581,7 +581,7 @@ export default function LaporanMutasiStokSection() {
               <ArrowUpDown size={15} color="#ea580c" />
             </div>
             <div className="rep-kpi__val">{summary.totalFinalStock} pcs</div>
-            <div className="rep-kpi__sub">Retur -{summary.totalReturnedQty} pcs</div>
+            <div className="rep-kpi__sub">Retur ke Pemasok -{summary.totalReturnedQty} pcs</div>
           </div>
         </div>
       )}
@@ -609,14 +609,14 @@ export default function LaporanMutasiStokSection() {
             Daftar Produk ({reportData?.items.length ?? 0})
           </span>
           <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-            {startDate} s/d {endDate}
+            {startDate} s.d. {endDate}
           </span>
         </div>
 
         {loading ? (
           <div style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
             <RefreshCw size={24} className="animate-spin" style={{ margin: '0 auto 10px' }} />
-            <p style={{ margin: 0, fontSize: '0.85rem' }}>Mengkalkulasi mutasi inventaris toko...</p>
+            <p style={{ margin: 0, fontSize: '0.85rem' }}>Menghitung mutasi inventaris toko...</p>
           </div>
         ) : !reportData || reportData.items.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
@@ -635,12 +635,12 @@ export default function LaporanMutasiStokSection() {
                   <th style={{ padding: '10px 12px', width: 42, textAlign: 'center', fontWeight: 700, fontSize: '0.72rem' }}>No</th>
                   <th style={{ padding: '10px 12px', minWidth: 170, fontWeight: 700, fontSize: '0.72rem' }}>Produk</th>
                   <th style={{ padding: '10px 12px', fontWeight: 700, fontSize: '0.72rem' }}>Kategori</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'center', fontWeight: 700, fontSize: '0.72rem' }}>Awal</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'center', color: '#15803d', fontWeight: 700, fontSize: '0.72rem' }}>Masuk</th>
+                  <th style={{ padding: '10px 10px', textAlign: 'center', fontWeight: 700, fontSize: '0.72rem' }}>Stok Awal</th>
+                  <th style={{ padding: '10px 10px', textAlign: 'center', color: '#15803d', fontWeight: 700, fontSize: '0.72rem' }}>Masuk (Pemasok)</th>
                   <th style={{ padding: '10px 10px', textAlign: 'center', color: '#1d4ed8', fontWeight: 700, fontSize: '0.72rem' }}>Terjual</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'center', color: '#b45309', fontWeight: 700, fontSize: '0.72rem' }}>Obral</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'center', color: '#dc2626', fontWeight: 700, fontSize: '0.72rem' }}>Musnah</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'center', color: '#c2410c', fontWeight: 700, fontSize: '0.72rem' }}>Retur</th>
+                  <th style={{ padding: '10px 10px', textAlign: 'center', color: '#b45309', fontWeight: 700, fontSize: '0.72rem' }}>Diskon Kedaluwarsa</th>
+                  <th style={{ padding: '10px 10px', textAlign: 'center', color: '#dc2626', fontWeight: 700, fontSize: '0.72rem' }}>Musnah / Kedaluwarsa</th>
+                  <th style={{ padding: '10px 10px', textAlign: 'center', color: '#c2410c', fontWeight: 700, fontSize: '0.72rem' }}>Retur ke Pemasok</th>
                   <th style={{ padding: '10px 12px', textAlign: 'center', fontWeight: 800, color: '#166534', background: '#f0fdf4', fontSize: '0.72rem' }}>
                     Stok Akhir
                   </th>
@@ -764,7 +764,7 @@ export default function LaporanMutasiStokSection() {
                     </div>
                   </div>
                   <div>
-                    <div className="rep-mcard__k">Musnah/Retur</div>
+                    <div className="rep-mcard__k">Musnah / Retur</div>
                     <div className="rep-mcard__v" style={{ color: row.qtyDestroyed + row.qtyReturned > 0 ? '#dc2626' : '#94a3b8' }}>
                       {row.qtyDestroyed + row.qtyReturned > 0 ? `-${row.qtyDestroyed + row.qtyReturned}` : '0'}
                     </div>

@@ -5,7 +5,7 @@
 // STANDAR: NASA-Grade Decoupling, Vectorized Aggregation, Zero Defect
 // =============================================================
 
-import { eq, and, gte, lt, sql, ilike, isNull } from 'drizzle-orm';
+import { eq, and, gte, lt, sql, ilike, isNull, inArray } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import {
   products,
@@ -176,20 +176,27 @@ export class StockMutationReportService {
       });
     }
 
-    // 4. Agregasi FEFO Tindakan: Write-off (Pemusnahan) & Retur Supplier
+    // 4. Agregasi Tindakan Kedaluwarsa: Pemusnahan & Retur ke Pemasok (hanya yang sudah EXECUTED)
+    const startIso = start.toISOString();
+    const endExclusiveIso = endExclusive.toISOString();
+    const effectiveActionAt = sql`COALESCE(${productConditionReports.executedAt}, ${productConditionReports.decidedAt})`;
+    const effectiveQty = sql`COALESCE(${productConditionReports.executedQty}, ${productConditionReports.qtyAtAlert})`;
+
     const fefoData = await db
       .select({
         productId: stockBatches.productId,
         decision: productConditionReports.managerDecision,
-        qty: sql<string>`COALESCE(SUM(${productConditionReports.qtyAtAlert}), 0)`,
-        lossAmount: sql<string>`COALESCE(SUM(${productConditionReports.qtyAtAlert} * CAST(${stockBatches.costPrice} AS NUMERIC)), 0)`,
+        qty: sql<string>`COALESCE(SUM(${effectiveQty}), 0)`,
+        lossAmount: sql<string>`COALESCE(SUM(${effectiveQty} * CAST(${stockBatches.costPrice} AS NUMERIC)), 0)`,
       })
       .from(productConditionReports)
       .innerJoin(stockBatches, eq(productConditionReports.batchId, stockBatches.id))
       .where(
         and(
-          gte(productConditionReports.decidedAt, start),
-          lt(productConditionReports.decidedAt, endExclusive),
+          eq(productConditionReports.status, 'EXECUTED'),
+          inArray(productConditionReports.managerDecision, ['DESTROY', 'RETURN_SUPPLIER']),
+          sql`${effectiveActionAt} >= ${startIso}::timestamptz`,
+          sql`${effectiveActionAt} < ${endExclusiveIso}::timestamptz`,
         ),
       )
       .groupBy(stockBatches.productId, productConditionReports.managerDecision);

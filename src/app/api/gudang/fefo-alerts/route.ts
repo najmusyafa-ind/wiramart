@@ -18,7 +18,20 @@ export const runtime = 'nodejs';
 
 const FefoAlertsQuerySchema = z.object({
   scan: z.enum(['true', 'false']).optional(),
-  status: z.string().max(50).optional(),
+  status: z
+    .enum([
+      'semua',
+      'ALL',
+      'PERLU_TINDAKAN',
+      'ALERT_ONLY',
+      'SUBMITTED',
+      'MANAGER_REVIEW',
+      'APPROVED',
+      'REJECTED',
+      'EXECUTED',
+      'CLOSED',
+    ])
+    .optional(),
   alertLevel: z.string().max(20).optional(),
   search: z.string().max(100).optional(),
   page: z.coerce.number().int().min(1).default(1),
