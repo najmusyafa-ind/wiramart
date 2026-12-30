@@ -144,6 +144,11 @@ export default function KasirLoginPage() {
   const newPinId = useId();
   const confirmPinId = useId();
   const izinPinId = useId();
+  const izinNimId = useId();
+  const izinNameId = useId();
+  const izinProdiId = useId();
+  const izinNewPinId = useId();
+  const izinConfirmNewPinId = useId();
   const izinNotesId = useId();
 
   // Tab State: 'presensi' = Kiosk Presensi Semua Orang, 'pos' = Login Kasir POS
@@ -183,11 +188,17 @@ export default function KasirLoginPage() {
   const [badalNote, setBadalNote] = useState('');
   const [badalSearch, setBadalSearch] = useState('');
 
-  // Modal Pengajuan Izin / Sakit Mandiri (PIN-verified)
+  // Modal Pengajuan Izin / Sakit Mandiri (PIN-verified + buat PIN perdana)
   const [izinPerson, setIzinPerson] = useState<ShiftPersonnel | null>(null);
   const [izinCategory, setIzinCategory] = useState<SelfIzinCategory>('SAKIT');
   const [izinPin, setIzinPin] = useState('');
   const [showIzinPin, setShowIzinPin] = useState(false);
+  const [izinVerifyNim, setIzinVerifyNim] = useState('');
+  const [izinVerifyName, setIzinVerifyName] = useState('');
+  const [izinVerifyProdi, setIzinVerifyProdi] = useState('');
+  const [izinNewPin, setIzinNewPin] = useState('');
+  const [izinConfirmNewPin, setIzinConfirmNewPin] = useState('');
+  const [showIzinNewPin, setShowIzinNewPin] = useState(false);
   const [izinNotes, setIzinNotes] = useState('');
   const [izinError, setIzinError] = useState<string | null>(null);
   const [submittingIzin, setSubmittingIzin] = useState(false);
@@ -196,6 +207,12 @@ export default function KasirLoginPage() {
     setIzinPerson(null);
     setIzinPin('');
     setShowIzinPin(false);
+    setIzinVerifyNim('');
+    setIzinVerifyName('');
+    setIzinVerifyProdi('');
+    setIzinNewPin('');
+    setIzinConfirmNewPin('');
+    setShowIzinNewPin(false);
     setIzinNotes('');
     setIzinError(null);
   }, []);
@@ -506,24 +523,66 @@ export default function KasirLoginPage() {
     }
   }
 
-  // Handle Ajukan Izin / Sakit Mandiri (verifikasi PIN wajib)
+  // Handle Ajukan Izin / Sakit Mandiri (PIN atau buat PIN perdana sekaligus)
   async function handleSubmitSelfIzin(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!izinPerson || !izinPerson.employeeId || submittingIzin) return;
-    if (!izinPerson.hasPin) {
-      setIzinError('Akun Anda belum memiliki PIN keamanan. Buat PIN terlebih dahulu atau hubungi Pengelola.');
-      return;
-    }
 
-    const cleanPin = izinPin.trim();
     const cleanNotes = izinNotes.trim();
-    if (!PIN_DIGIT_REGEX.test(cleanPin)) {
-      setIzinError('Masukkan PIN keamanan yang terdiri dari 6 sampai 8 angka.');
-      return;
-    }
     if (cleanNotes.length < 3) {
       setIzinError('Isi alasan izin minimal 3 karakter.');
       return;
+    }
+
+    const isSetupMode = !izinPerson.hasPin;
+    let payload: Record<string, unknown>;
+
+    if (isSetupMode) {
+      const cleanNim = izinVerifyNim.trim();
+      const cleanName = izinVerifyName.trim();
+      const cleanProdi = izinVerifyProdi.trim();
+      const cleanNewPin = izinNewPin.trim();
+      const cleanConfirm = izinConfirmNewPin.trim();
+
+      if (!cleanNim || !cleanName || !cleanProdi) {
+        setIzinError('Lengkapi NIM, Nama Lengkap, dan Program Studi untuk verifikasi identitas.');
+        return;
+      }
+      if (!PIN_DIGIT_REGEX.test(cleanNewPin)) {
+        setIzinError('PIN baru harus terdiri dari 6 sampai 8 angka.');
+        return;
+      }
+      if (cleanNewPin !== cleanConfirm) {
+        setIzinError('Konfirmasi PIN baru tidak cocok. Pastikan kedua kolom sama.');
+        return;
+      }
+
+      payload = {
+        employeeId: izinPerson.employeeId,
+        scheduleId: izinPerson.scheduleId,
+        setupPin: true,
+        nim: cleanNim,
+        fullName: cleanName,
+        programStudi: cleanProdi,
+        newPin: cleanNewPin,
+        confirmNewPin: cleanConfirm,
+        category: izinCategory,
+        notes: cleanNotes,
+      };
+    } else {
+      const cleanPin = izinPin.trim();
+      if (!PIN_DIGIT_REGEX.test(cleanPin)) {
+        setIzinError('Masukkan PIN keamanan yang terdiri dari 6 sampai 8 angka.');
+        return;
+      }
+
+      payload = {
+        employeeId: izinPerson.employeeId,
+        scheduleId: izinPerson.scheduleId,
+        pin: cleanPin,
+        category: izinCategory,
+        notes: cleanNotes,
+      };
     }
 
     setSubmittingIzin(true);
@@ -535,20 +594,25 @@ export default function KasirLoginPage() {
       const res = await fetch('/api/kasir/presensi/izin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          employeeId: izinPerson.employeeId,
-          scheduleId: izinPerson.scheduleId,
-          pin: cleanPin,
-          category: izinCategory,
-          notes: cleanNotes,
-        }),
+        body: JSON.stringify(payload),
       });
       const json = (await res.json()) as {
         success?: boolean;
         error?: string;
+        code?: string;
         data?: { message?: string };
       };
       if (!res.ok || !json.success) {
+        if (json.code === 'PIN_ALREADY_SET') {
+          setIzinPerson((prev) => (prev ? { ...prev, hasPin: true } : prev));
+          setIzinNewPin('');
+          setIzinConfirmNewPin('');
+          void loadPresensi();
+        } else if (json.code === 'PIN_NOT_SET') {
+          setIzinPerson((prev) => (prev ? { ...prev, hasPin: false } : prev));
+          setIzinPin('');
+          void loadPresensi();
+        }
         setIzinError(json.error ?? 'Gagal mencatat pengajuan izin.');
         return;
       }
@@ -1289,6 +1353,12 @@ export default function KasirLoginPage() {
                                         setIzinCategory('SAKIT');
                                         setIzinPin('');
                                         setShowIzinPin(false);
+                                        setIzinVerifyNim('');
+                                        setIzinVerifyName('');
+                                        setIzinVerifyProdi('');
+                                        setIzinNewPin('');
+                                        setIzinConfirmNewPin('');
+                                        setShowIzinNewPin(false);
                                         setIzinNotes('');
                                         setIzinError(null);
                                         setPresensiError(null);
@@ -1930,16 +2000,16 @@ export default function KasirLoginPage() {
 
               {!izinPerson.hasPin && (
                 <div
-                  role="alert"
+                  role="status"
                   style={{
                     display: 'flex',
                     alignItems: 'flex-start',
                     gap: 8,
                     padding: '10px 12px',
                     borderRadius: 'var(--radius-md)',
-                    backgroundColor: 'hsl(38 95% 95%)',
-                    border: '1px solid hsl(38 80% 70%)',
-                    color: 'hsl(32 88% 24%)',
+                    backgroundColor: 'hsl(214 95% 96%)',
+                    border: '1px solid hsl(214 80% 78%)',
+                    color: 'hsl(220 75% 28%)',
                     fontSize: 'var(--text-xs)',
                     lineHeight: 1.45,
                     fontWeight: 600,
@@ -1947,7 +2017,7 @@ export default function KasirLoginPage() {
                 >
                   <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
                   <span>
-                    Akun Anda belum memiliki PIN keamanan. Buat PIN terlebih dahulu di tab Login Kasir (POS) atau hubungi Pengelola untuk mencatat izin.
+                    Akun Anda belum memiliki PIN keamanan. Lengkapi verifikasi identitas dan buat PIN baru (6–8 angka) untuk langsung mencatat izin hari ini.
                   </span>
                 </div>
               )}
@@ -1984,7 +2054,7 @@ export default function KasirLoginPage() {
                       <button
                         key={opt.value}
                         type="button"
-                        disabled={!izinPerson.hasPin || submittingIzin}
+                        disabled={submittingIzin}
                         onClick={() => setIzinCategory(opt.value)}
                         aria-pressed={active}
                         style={{
@@ -1996,8 +2066,7 @@ export default function KasirLoginPage() {
                           color: active ? 'var(--color-primary)' : 'var(--color-text)',
                           fontSize: 'var(--text-xs)',
                           fontWeight: 700,
-                          cursor: !izinPerson.hasPin || submittingIzin ? 'not-allowed' : 'pointer',
-                          opacity: !izinPerson.hasPin ? 0.6 : 1,
+                          cursor: submittingIzin ? 'not-allowed' : 'pointer',
                           transition: 'border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms cubic-bezier(0.16, 1, 0.3, 1)',
                         }}
                       >
@@ -2008,75 +2077,255 @@ export default function KasirLoginPage() {
                 </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor={izinPinId}
-                  style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', display: 'block', marginBottom: 4 }}
-                >
-                  PIN Keamanan (6–8 Angka) <span className="required" aria-hidden="true">*</span>
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <Lock
-                    size={15}
-                    aria-hidden="true"
-                    style={{
-                      position: 'absolute',
-                      left: 'var(--space-3)',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      color: 'var(--color-text-muted)',
-                      pointerEvents: 'none',
-                    }}
-                  />
-                  <input
-                    id={izinPinId}
-                    name="self_izin_pin_no_autofill"
-                    type={showIzinPin ? 'text' : 'password'}
-                    inputMode="numeric"
-                    maxLength={8}
-                    autoComplete="off"
-                    className="form-input"
-                    placeholder="Masukkan 6–8 digit PIN"
-                    value={izinPin}
-                    onChange={(e) => {
-                      setIzinPin(sanitizePinInput(e.target.value));
-                      if (izinError) setIzinError(null);
-                    }}
-                    disabled={!izinPerson.hasPin || submittingIzin}
-                    required
-                    style={{
-                      minHeight: 44,
-                      paddingLeft: 'calc(var(--space-3) + 15px + var(--space-2))',
-                      paddingRight: 46,
-                      fontFamily: 'var(--font-mono)',
-                      letterSpacing: showIzinPin ? '0.15em' : '0.25em',
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowIzinPin((prev) => !prev)}
-                    aria-label={showIzinPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
-                    disabled={!izinPerson.hasPin || submittingIzin}
-                    style={{
-                      position: 'absolute',
-                      right: 4,
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      border: 'none',
-                      background: 'transparent',
-                      color: 'var(--color-text-muted)',
-                      cursor: !izinPerson.hasPin || submittingIzin ? 'not-allowed' : 'pointer',
-                      minWidth: 40,
-                      minHeight: 40,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {showIzinPin ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-                  </button>
+              {!izinPerson.hasPin ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div>
+                    <label
+                      htmlFor={izinNimId}
+                      style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', display: 'block', marginBottom: 4 }}
+                    >
+                      Verifikasi NIM <span className="required" aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id={izinNimId}
+                      type="text"
+                      autoComplete="off"
+                      className="form-input"
+                      placeholder="Ketik ulang NIM Anda"
+                      value={izinVerifyNim}
+                      onChange={(e) => {
+                        setIzinVerifyNim(e.target.value);
+                        if (izinError) setIzinError(null);
+                      }}
+                      maxLength={20}
+                      disabled={submittingIzin}
+                      required
+                      style={{ minHeight: 44, fontSize: 'var(--text-sm)' }}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={izinNameId}
+                      style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', display: 'block', marginBottom: 4 }}
+                    >
+                      Verifikasi Nama Lengkap <span className="required" aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id={izinNameId}
+                      type="text"
+                      autoComplete="off"
+                      className="form-input"
+                      placeholder="Ketik nama lengkap sesuai data terdaftar"
+                      value={izinVerifyName}
+                      onChange={(e) => {
+                        setIzinVerifyName(e.target.value);
+                        if (izinError) setIzinError(null);
+                      }}
+                      maxLength={200}
+                      disabled={submittingIzin}
+                      required
+                      style={{ minHeight: 44, fontSize: 'var(--text-sm)' }}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={izinProdiId}
+                      style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', display: 'block', marginBottom: 4 }}
+                    >
+                      Program Studi <span className="required" aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id={izinProdiId}
+                      type="text"
+                      autoComplete="off"
+                      className="form-input"
+                      placeholder="Contoh: Manajemen / Akuntansi / Informatika"
+                      value={izinVerifyProdi}
+                      onChange={(e) => {
+                        setIzinVerifyProdi(e.target.value);
+                        if (izinError) setIzinError(null);
+                      }}
+                      maxLength={100}
+                      disabled={submittingIzin}
+                      required
+                      style={{ minHeight: 44, fontSize: 'var(--text-sm)' }}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={izinNewPinId}
+                      style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', display: 'block', marginBottom: 4 }}
+                    >
+                      Buat PIN Baru (6–8 Angka) <span className="required" aria-hidden="true">*</span>
+                    </label>
+                    <div style={{ position: 'relative' }}>
+                      <Lock
+                        size={15}
+                        aria-hidden="true"
+                        style={{
+                          position: 'absolute',
+                          left: 'var(--space-3)',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          color: 'var(--color-text-muted)',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                      <input
+                        id={izinNewPinId}
+                        name="self_izin_new_pin_no_autofill"
+                        type={showIzinNewPin ? 'text' : 'password'}
+                        inputMode="numeric"
+                        maxLength={8}
+                        autoComplete="new-password"
+                        className="form-input"
+                        placeholder="Buat 6–8 digit PIN pribadi"
+                        value={izinNewPin}
+                        onChange={(e) => {
+                          setIzinNewPin(sanitizePinInput(e.target.value));
+                          if (izinError) setIzinError(null);
+                        }}
+                        disabled={submittingIzin}
+                        required
+                        style={{
+                          minHeight: 44,
+                          paddingLeft: 'calc(var(--space-3) + 15px + var(--space-2))',
+                          paddingRight: 46,
+                          fontFamily: 'var(--font-mono)',
+                          letterSpacing: showIzinNewPin ? '0.15em' : '0.25em',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowIzinNewPin((prev) => !prev)}
+                        aria-label={showIzinNewPin ? 'Sembunyikan PIN baru' : 'Tampilkan PIN baru'}
+                        disabled={submittingIzin}
+                        style={{
+                          position: 'absolute',
+                          right: 4,
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--color-text-muted)',
+                          cursor: submittingIzin ? 'not-allowed' : 'pointer',
+                          minWidth: 40,
+                          minHeight: 40,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {showIzinNewPin ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={izinConfirmNewPinId}
+                      style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', display: 'block', marginBottom: 4 }}
+                    >
+                      Ulangi PIN Baru <span className="required" aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id={izinConfirmNewPinId}
+                      name="self_izin_confirm_pin_no_autofill"
+                      type={showIzinNewPin ? 'text' : 'password'}
+                      inputMode="numeric"
+                      maxLength={8}
+                      autoComplete="new-password"
+                      className="form-input"
+                      placeholder="Ketik ulang PIN baru"
+                      value={izinConfirmNewPin}
+                      onChange={(e) => {
+                        setIzinConfirmNewPin(sanitizePinInput(e.target.value));
+                        if (izinError) setIzinError(null);
+                      }}
+                      disabled={submittingIzin}
+                      required
+                      style={{
+                        minHeight: 44,
+                        fontFamily: 'var(--font-mono)',
+                        letterSpacing: showIzinNewPin ? '0.15em' : '0.25em',
+                      }}
+                    />
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor={izinPinId}
+                    style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', display: 'block', marginBottom: 4 }}
+                  >
+                    PIN Keamanan (6–8 Angka) <span className="required" aria-hidden="true">*</span>
+                  </label>
+                  <div style={{ position: 'relative' }}>
+                    <Lock
+                      size={15}
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        left: 'var(--space-3)',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        color: 'var(--color-text-muted)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <input
+                      id={izinPinId}
+                      name="self_izin_pin_no_autofill"
+                      type={showIzinPin ? 'text' : 'password'}
+                      inputMode="numeric"
+                      maxLength={8}
+                      autoComplete="off"
+                      className="form-input"
+                      placeholder="Masukkan 6–8 digit PIN"
+                      value={izinPin}
+                      onChange={(e) => {
+                        setIzinPin(sanitizePinInput(e.target.value));
+                        if (izinError) setIzinError(null);
+                      }}
+                      disabled={submittingIzin}
+                      required
+                      style={{
+                        minHeight: 44,
+                        paddingLeft: 'calc(var(--space-3) + 15px + var(--space-2))',
+                        paddingRight: 46,
+                        fontFamily: 'var(--font-mono)',
+                        letterSpacing: showIzinPin ? '0.15em' : '0.25em',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowIzinPin((prev) => !prev)}
+                      aria-label={showIzinPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
+                      disabled={submittingIzin}
+                      style={{
+                        position: 'absolute',
+                        right: 4,
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--color-text-muted)',
+                        cursor: submittingIzin ? 'not-allowed' : 'pointer',
+                        minWidth: 40,
+                        minHeight: 40,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {showIzinPin ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label
@@ -2097,7 +2346,7 @@ export default function KasirLoginPage() {
                   }}
                   minLength={3}
                   maxLength={200}
-                  disabled={!izinPerson.hasPin || submittingIzin}
+                  disabled={submittingIzin}
                   required
                   style={{ minHeight: 44, fontSize: 'var(--text-sm)' }}
                 />
@@ -2120,9 +2369,13 @@ export default function KasirLoginPage() {
                   type="submit"
                   className="btn btn-primary"
                   style={{ flex: 2, minHeight: 44, fontSize: 'var(--text-xs)', fontWeight: 700 }}
-                  disabled={!izinPerson.hasPin || submittingIzin}
+                  disabled={submittingIzin}
                 >
-                  {submittingIzin ? 'Menyimpan...' : 'Kirim Izin'}
+                  {submittingIzin
+                    ? 'Menyimpan...'
+                    : !izinPerson.hasPin
+                      ? 'Buat PIN & Kirim Izin'
+                      : 'Kirim Izin'}
                 </button>
               </div>
             </form>

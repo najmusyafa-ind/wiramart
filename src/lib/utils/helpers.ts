@@ -316,6 +316,52 @@ export function getBundlePriceDisplay(
   };
 }
 
+// --- Identity Verification Helpers (First-Time PIN Setup) ---
+function normalizeWordTokens(value: string): string[] {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+export function normalizeIdentityNim(value: string): string {
+  return value.replace(/[^a-z0-9]/gi, '').toUpperCase();
+}
+
+export function isStrictNameMatch(inputValue: string, dbValue: string): boolean {
+  const cleanIn = inputValue.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const cleanDb = dbValue.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!cleanIn || !cleanDb) return false;
+  if (cleanIn === cleanDb) return true;
+  if (cleanIn.length < Math.max(5, Math.floor(cleanDb.length * 0.55))) return false;
+  const inTokens = normalizeWordTokens(inputValue);
+  const dbTokens = normalizeWordTokens(dbValue);
+  if (inTokens.length === 0) return false;
+  const remaining = new Map<string, number>();
+  for (const t of dbTokens) {
+    remaining.set(t, (remaining.get(t) ?? 0) + 1);
+  }
+  for (const t of inTokens) {
+    const left = remaining.get(t) ?? 0;
+    if (left <= 0) return false;
+    remaining.set(t, left - 1);
+  }
+  return true;
+}
+
+export function isStrictProdiMatch(inputValue: string, dbValue: string): boolean {
+  const stripDegree = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/^(s1|d3|d4|s2|prodi|program\s+studi)\s+/g, '')
+      .replace(/[^a-z0-9]/g, '');
+  const cleanIn = stripDegree(inputValue);
+  const cleanDb = stripDegree(dbValue);
+  return cleanIn.length >= 4 && cleanIn === cleanDb;
+}
+
+
 
 
 

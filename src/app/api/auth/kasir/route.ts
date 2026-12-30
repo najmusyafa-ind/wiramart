@@ -13,7 +13,7 @@ import { db } from '@/lib/db/client';
 import { employees, shifts, shiftSchedules, attendances } from '@/lib/db/schema';
 import { NextResponse } from 'next/server';
 import { signAccessToken, signRefreshToken } from '@/lib/utils/auth';
-import { apiError } from '@/lib/utils/helpers';
+import { apiError, isStrictNameMatch, isStrictProdiMatch } from '@/lib/utils/helpers';
 import { kasirAuthLimiter } from '@/lib/utils/rate-limit';
 import { resolveAttendanceLateness } from '@/lib/services/attendanceLatenessService';
 
@@ -22,36 +22,6 @@ export const runtime = 'nodejs';
 const PIN_REGEX = /^\d{6,8}$/;
 const MAX_PIN_ATTEMPTS = 5;
 const PIN_LOCK_MINUTES = 15;
-
-function normalizeWordTokens(value: string): string[] {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean);
-}
-
-function isStrictNameMatch(inputValue: string, dbValue: string): boolean {
-  const cleanIn = inputValue.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const cleanDb = dbValue.toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (!cleanIn || !cleanDb) return false;
-  if (cleanIn === cleanDb) return true;
-  if (cleanIn.length < Math.max(5, Math.floor(cleanDb.length * 0.55))) return false;
-  const inTokens = normalizeWordTokens(inputValue);
-  const dbTokens = normalizeWordTokens(dbValue);
-  return inTokens.length > 0 && inTokens.every((t) => dbTokens.includes(t));
-}
-
-function isStrictProdiMatch(inputValue: string, dbValue: string): boolean {
-  const stripDegree = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/^(s1|d3|d4|s2|prodi|program\s+studi)\s+/g, '')
-      .replace(/[^a-z0-9]/g, '');
-  const cleanIn = stripDegree(inputValue);
-  const cleanDb = stripDegree(dbValue);
-  return cleanIn.length >= 4 && cleanIn === cleanDb;
-}
 
 const kasirLoginSchema = z
   .object({
