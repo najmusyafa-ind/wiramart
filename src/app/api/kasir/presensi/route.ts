@@ -10,6 +10,11 @@ import { db } from '@/lib/db/client';
 import { shiftSchedules, employees, attendances } from '@/lib/db/schema';
 import { apiOk, apiError } from '@/lib/utils/helpers';
 import { resolveAttendanceLateness } from '@/lib/services/attendanceLatenessService';
+import {
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 
@@ -50,11 +55,22 @@ export async function POST(request: Request): Promise<Response> {
         eq(employees.isActive, true),
         isNull(employees.deletedAt),
       ),
-      columns: { id: true, fullName: true, nim: true, jabatan: true },
+      columns: { id: true, fullName: true, nim: true, jabatan: true, isTestAccount: true },
     });
 
     if (!employee) {
       return apiError('Karyawan tidak ditemukan atau tidak aktif.', 'NOT_FOUND', 404);
+    }
+
+    if (
+      shouldBlockTestMutationInProduction({
+        host: request.headers.get('host'),
+        fullName: employee.fullName,
+        nim: employee.nim,
+        isTestAccount: employee.isTestAccount,
+      })
+    ) {
+      return apiError(PRODUCTION_TEST_BLOCK_MESSAGE, PRODUCTION_TEST_BLOCK_CODE, 403);
     }
 
     // 2. Verifikasi Slot Jadwal

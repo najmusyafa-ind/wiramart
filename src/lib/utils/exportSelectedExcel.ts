@@ -83,6 +83,7 @@ export const EXCEL_BORDER = {
 export function sanitizeExcelText(v: string | number | null | undefined): string {
   const str = String(v ?? '').trim();
   if (!str) return '';
+  if (str === '-') return '-';
   if (/^[=+\-@\t\r]/.test(str)) {
     return `'${str}`;
   }
@@ -310,13 +311,6 @@ export function applySheetLayout(
 export const XLSX_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-export function isMobileDownloadBrowser(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
-    navigator.userAgent,
-  );
-}
-
 /**
  * Memicu unduhan Blob secara aman di desktop maupun HP (Android Chrome / iOS Safari).
  * Jeda revokeObjectURL 60 detik mencegah error "Gagal memuat / Unduhan gagal" pada Download Manager HP.
@@ -349,9 +343,9 @@ export interface ServerExcelDownloadResult {
 
 /**
  * Mengunduh file Excel dari endpoint server (/api/admin/export...) secara aman lintas desktop & HP:
- * - Di HP (Android/iOS/WebView WA): gunakan unduhan HTTP attachment langsung agar tidak terblokir
- *   oleh batasan blob: URL di browser mobile & tidak membebani RAM HP.
- * - Di Desktop: gunakan fetch + Blob dengan jeda revoke 60 detik dan baca header X-Export-Truncated.
+ * - Selalu menggunakan fetch({ credentials: 'include' }) agar error HTTP/JSON tidak pernah tersimpan
+ *   sebagai file .xlsx rusak dan header X-Export-Truncated terbaca akurat di semua perangkat.
+ * - Menggunakan triggerBlobDownload dengan jeda revokeObjectURL 60 detik agar aman di browser mobile.
  */
 export async function downloadServerExcelFile(
   url: string,
@@ -361,32 +355,44 @@ export async function downloadServerExcelFile(
     return { ok: false, error: 'Perangkat sedang offline. Periksa koneksi internet lalu coba lagi.' };
   }
 
-  if (isMobileDownloadBrowser()) {
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fallbackFilename;
-    link.rel = 'noopener';
-    link.style.display = 'none';
-    document.body.appendChild(link);
-    link.click();
-    setTimeout(() => link.remove(), 1500);
-    return {
-      ok: true,
-      filename: fallbackFilename,
-      usedNativeMobileDownload: true,
-    };
-  }
-
   const res = await fetch(url, { credentials: 'include', cache: 'no-store' });
+  const contentType = (res.headers.get('Content-Type') ?? '').toLowerCase();
+
   if (!res.ok) {
     let errMsg = `Export gagal (${res.status})`;
+    if (contentType.includes('application/json')) {
+      try {
+        const errJson = (await res.json()) as { error?: string };
+        if (errJson.error) errMsg = errJson.error;
+      } catch {
+        // non-JSON response
+      }
+    }
+    return { ok: false, error: errMsg };
+  }
+
+  // Tolak respons non-Excel (mis. JSON error atau halaman login HTML) agar tidak tersimpan sebagai .xlsx rusak
+  if (contentType.includes('application/json')) {
+    let errMsg = 'Server mengembalikan respons JSON, bukan file Excel.';
     try {
       const errJson = (await res.json()) as { error?: string };
       if (errJson.error) errMsg = errJson.error;
     } catch {
-      // non-JSON response
+      // ignore parse failure
     }
     return { ok: false, error: errMsg };
+  }
+
+  const isValidExcelContentType =
+    contentType.includes('spreadsheetml') ||
+    contentType.includes('application/vnd.ms-excel') ||
+    contentType.includes('application/octet-stream');
+
+  if (!isValidExcelContentType) {
+    return {
+      ok: false,
+      error: 'Respons server bukan file Excel (.xlsx) yang valid. Pastikan sesi login masih aktif lalu coba lagi.',
+    };
   }
 
   const disposition = res.headers.get('Content-Disposition') ?? '';
@@ -396,6 +402,10 @@ export async function downloadServerExcelFile(
   const maxRows = (res.headers.get('X-Export-Max-Rows') ?? '10.000').trim();
 
   const arrayBuffer = await res.arrayBuffer();
+  if (arrayBuffer.byteLength === 0) {
+    return { ok: false, error: 'File Excel yang diterima kosong. Silakan coba lagi.' };
+  }
+
   const blob = new Blob([arrayBuffer], { type: XLSX_MIME_TYPE });
   triggerBlobDownload(blob, filename);
 
@@ -404,6 +414,7 @@ export async function downloadServerExcelFile(
     filename,
     truncated: truncated || undefined,
     maxRows,
+    usedNativeMobileDownload: false,
   };
 }
 

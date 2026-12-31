@@ -283,12 +283,48 @@ export default function GudangApprovalPage() {
 
   // ── Ekspor Rekap Laporan Peringatan Kedaluwarsa ke Excel (.xlsx) ──
   async function handleExportFefoExcel() {
-    if (!fefoReports || fefoReports.length === 0) {
-      alert('Tidak ada data laporan peringatan kedaluwarsa untuk diekspor pada filter ini.');
-      return;
-    }
     setExportingFefoExcel(true);
     try {
+      // Ambil SELURUH halaman (page=1..totalPages) sesuai filter aktif agar tidak terpotong di 100 baris
+      const collected: ConditionReportItem[] = [];
+      const seenIds = new Set<string>();
+      const MAX_PAGES = 100;
+      let currentPage = 1;
+      let totalPages = 1;
+
+      while (currentPage <= totalPages && currentPage <= MAX_PAGES) {
+        const params = new URLSearchParams({
+          page: String(currentPage),
+          limit: '100',
+          ...(fefoStatusFilter !== 'semua' && { status: fefoStatusFilter }),
+          ...(fefoSearch.trim() && { search: fefoSearch.trim() }),
+        });
+        const res = await fetch(`/api/gudang/fefo-alerts?${params}`, {
+          headers: { 'x-portal-scope': 'admin' },
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success || !json.data) {
+          throw new Error(json.error ?? 'Gagal mengambil data peringatan kedaluwarsa untuk ekspor.');
+        }
+        const pageItems = (json.data.items || []) as ConditionReportItem[];
+        for (const item of pageItems) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            collected.push(item);
+          }
+        }
+        const reportedTotalPages = Number(json.data.totalPages ?? 1);
+        totalPages = Number.isFinite(reportedTotalPages) && reportedTotalPages >= 1 ? reportedTotalPages : 1;
+        if (pageItems.length === 0) break;
+        currentPage += 1;
+      }
+
+      const exportRows = collected;
+      if (exportRows.length === 0) {
+        alert('Tidak ada data laporan peringatan kedaluwarsa untuk diekspor pada filter ini.');
+        return;
+      }
+
       const wb = await createWiramartWorkbook('Pengelola Gudang - Audit Kedaluwarsa');
 
       const filterLabel =
@@ -328,7 +364,7 @@ export default function GudangApprovalPage() {
 
       styleBannerBlock(ws, {
         title: 'REKAPITULASI AUDIT PERINGATAN KEDALUWARSA & DISKON CEPAT — WIRAMART UNPERBA',
-        subtitle: `Filter Status: ${filterLabel} • ${fefoReports.length} Laporan • Dicetak: ${formatWibDateTime()} WIB`,
+        subtitle: `Filter Status: ${filterLabel} • ${exportRows.length} Laporan • Dicetak: ${formatWibDateTime()} WIB`,
         endCol: fefoCols.length,
         titleRow: 1,
         subtitleRow: 2,
@@ -349,7 +385,7 @@ export default function GudangApprovalPage() {
       const dataStart = 5;
       let totalQtyAll = 0;
 
-      fefoReports.forEach((rep, idx) => {
+      exportRows.forEach((rep, idx) => {
         const rowNum = dataStart + idx;
         const isRepExpired = Boolean(
           rep.isExpired || (rep.expiryDate && rep.expiryDate < getTodayWib()),
@@ -458,7 +494,7 @@ export default function GudangApprovalPage() {
         );
       });
 
-      const dataEnd = dataStart + fefoReports.length - 1;
+      const dataEnd = dataStart + exportRows.length - 1;
       const totalRow = ws.getRow(dataEnd + 1);
       totalRow.height = 24;
       const qtyColChar = colLetter(6); // F: Jumlah Unit
@@ -466,7 +502,7 @@ export default function GudangApprovalPage() {
       fefoCols.forEach((col, cIdx) => {
         const cell = totalRow.getCell(cIdx + 1);
         if (cIdx === 1) {
-          cell.value = `TOTAL BATCH KEDALUWARSA (${fefoReports.length} Laporan)`;
+          cell.value = `TOTAL BATCH KEDALUWARSA (${exportRows.length} Laporan)`;
         } else if (cIdx === 5) {
           cell.value = {
             formula: `SUM(${qtyColChar}${dataStart}:${qtyColChar}${dataEnd})`,
@@ -484,7 +520,9 @@ export default function GudangApprovalPage() {
 
       applySheetLayout(ws, {
         freezeRow: 4,
-        autoFilter: { from: { row: 4, column: 1 }, to: { row: 4, column: fefoCols.length } },
+        ...(dataEnd >= 5
+          ? { autoFilter: { from: { row: 4, column: 1 }, to: { row: dataEnd, column: fefoCols.length } } }
+          : {}),
         orientation: 'landscape',
       });
 

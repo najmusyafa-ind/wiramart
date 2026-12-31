@@ -10,8 +10,14 @@ import {
   ShieldAlert,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
+  Loader2,
 } from 'lucide-react';
 import { formatRupiah } from '@/features/portal/laporan/shared';
+import {
+  exportSelectedRowsToExcel,
+  todayWibSlug,
+} from '@/lib/utils/exportSelectedExcel';
 
 type OutcomeType = 'COMMITTED' | 'ROLLED_BACK' | 'STARTED' | 'REJECTED';
 
@@ -97,6 +103,116 @@ export default function JejakTransaksiPanel() {
   const [outcome, setOutcome] = useState<string>('');
   const [employeeId, setEmployeeId] = useState<string>('');
   const [page, setPage] = useState(1);
+  const [exportingExcel, setExportingExcel] = useState(false);
+
+  async function handleExportExcel(): Promise<void> {
+    setExportingExcel(true);
+    try {
+      const collected: LogRow[] = [];
+      const seenIds = new Set<string>();
+      const MAX_PAGES = 25;
+      let currentPage = 1;
+      let totalPages = 1;
+      let resolvedRange = data?.range;
+
+      while (currentPage <= totalPages && currentPage <= MAX_PAGES) {
+        const sp = new URLSearchParams();
+        if (dateFrom) sp.set('dateFrom', dateFrom);
+        if (dateTo) sp.set('dateTo', dateTo);
+        if (outcome) sp.set('outcome', outcome);
+        if (employeeId) sp.set('employeeId', employeeId);
+        sp.set('page', String(currentPage));
+        sp.set('limit', '200');
+
+        const res = await fetch(`/api/admin/laporan/jejak-transaksi?${sp.toString()}`);
+        const json = (await res.json()) as { success?: boolean; data?: ApiResponse; error?: string };
+        if (!res.ok || !json.success || !json.data) {
+          throw new Error(json.error ?? 'Gagal mengambil data jejak transaksi.');
+        }
+        resolvedRange = json.data.range;
+        for (const r of json.data.rows) {
+          if (!seenIds.has(r.id)) {
+            seenIds.add(r.id);
+            collected.push(r);
+          }
+        }
+        totalPages = Math.max(1, json.data.pagination.totalPages);
+        if (json.data.rows.length === 0) break;
+        currentPage += 1;
+      }
+
+      if (collected.length === 0) {
+        window.alert('Tidak ada data jejak transaksi untuk diekspor pada filter ini.');
+        return;
+      }
+
+      const rangeText = resolvedRange
+        ? `${resolvedRange.dateFrom} s/d ${resolvedRange.dateTo} WIB`
+        : todayWibSlug();
+      const outcomeLabel =
+        outcome === 'COMMITTED'
+          ? 'Berhasil'
+          : outcome === 'ROLLED_BACK'
+            ? 'Gagal'
+            : outcome === 'REJECTED'
+              ? 'Ditolak'
+              : outcome === 'STARTED'
+                ? 'Diproses'
+                : 'Semua Status';
+
+      await exportSelectedRowsToExcel({
+        filename: `jejak-transaksi-wiramart-${resolvedRange?.dateFrom ?? todayWibSlug()}_sd_${resolvedRange?.dateTo ?? todayWibSlug()}.xlsx`,
+        sheetName: 'Jejak Transaksi',
+        title: 'JEJAK AUDIT TRANSAKSI KASIR — WIRAMART UNPERBA',
+        subtitle: `Periode: ${rangeText} · Status: ${outcomeLabel}`,
+        rows: collected,
+        columns: [
+          { header: 'Waktu (WIB)', key: 'createdAt', width: 22, format: 'text', aggregate: 'count', value: (r) => formatWibTime(r.createdAt) },
+          { header: 'Durasi', key: 'duration', width: 13, format: 'text', aggregate: 'none', value: (r) => (r.outcome === 'STARTED' ? 'Menunggu' : calcDurationMs(r.createdAt, r.finishedAt)) },
+          { header: 'Invoice', key: 'invoice', width: 22, format: 'text', aggregate: 'none', value: (r) => r.invoiceAttempt ?? '—' },
+          { header: 'Kasir', key: 'kasir', width: 24, format: 'text', aggregate: 'none', value: (r) => r.employeeName ?? '—' },
+          { header: 'NIM', key: 'nim', width: 14, format: 'text', aggregate: 'none', value: (r) => r.employeeNim ?? '—' },
+          { header: 'Item', key: 'itemCount', width: 9, format: 'integer', aggregate: 'sum', value: (r) => r.itemCount },
+          { header: 'Total (Rp)', key: 'grossAmount', width: 18, format: 'currency', aggregate: 'sum', value: (r) => r.grossAmount ?? 0 },
+          { header: 'Metode', key: 'paymentMethod', width: 10, format: 'text', aggregate: 'none', value: (r) => r.paymentMethod ?? '—' },
+          {
+            header: 'Status',
+            key: 'outcome',
+            width: 13,
+            format: 'text',
+            aggregate: 'none',
+            value: (r) =>
+              r.outcome === 'COMMITTED'
+                ? 'Berhasil'
+                : r.outcome === 'ROLLED_BACK'
+                  ? 'Gagal'
+                  : r.outcome === 'REJECTED'
+                    ? 'Ditolak'
+                    : 'Diproses',
+          },
+          { header: 'Langkah Gagal', key: 'failedStep', width: 18, format: 'text', aggregate: 'none', value: (r) => r.failedStep ?? '—' },
+          {
+            header: 'Keterangan',
+            key: 'reason',
+            width: 34,
+            format: 'text',
+            aggregate: 'none',
+            value: (r) =>
+              r.outcome === 'COMMITTED'
+                ? 'Tersimpan'
+                : r.outcome === 'STARTED'
+                  ? 'Sedang diproses'
+                  : r.rollbackReason ?? 'Transaksi dibatalkan',
+          },
+        ],
+      });
+    } catch (err) {
+      console.error('[JejakTransaksiPanel] Export Excel gagal:', err);
+      window.alert('Gagal mengekspor jejak transaksi ke Excel.');
+    } finally {
+      setExportingExcel(false);
+    }
+  }
 
   const applyLogsResult = useCallback(
     (result: Awaited<ReturnType<typeof requestTransactionLogs>>) => {
@@ -274,6 +390,26 @@ export default function JejakTransaksiPanel() {
           >
             <RefreshCw size={13} />
             <span>Segarkan</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={exportingExcel || loading || !data || data.pagination.total === 0}
+            className="rep-chip"
+            style={{
+              minHeight: 38,
+              background: '#0f172a',
+              color: '#ffffff',
+              borderColor: '#0f172a',
+              opacity: exportingExcel || loading || !data || data.pagination.total === 0 ? 0.55 : 1,
+              cursor:
+                exportingExcel || loading || !data || data.pagination.total === 0
+                  ? 'not-allowed'
+                  : 'pointer',
+            }}
+          >
+            {exportingExcel ? <Loader2 size={13} className="spin-icon" /> : <FileSpreadsheet size={13} color="#38bdf8" />}
+            <span>{exportingExcel ? 'Menyiapkan...' : 'Ekspor Excel'}</span>
           </button>
         </div>
       </div>

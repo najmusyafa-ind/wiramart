@@ -1,4 +1,5 @@
 import type { PeriodKey as ReportPeriodKey } from '@/lib/finance/report';
+import { isExcludedTestAccountIdentity } from '@/lib/utils/testAccountGuard';
 
 export type PeriodKey = ReportPeriodKey;
 
@@ -262,19 +263,12 @@ export function getTodayWib(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
 }
 
-export function isExcludedClientAccount(name?: string | null, nim?: string | null): boolean {
-  const lname = (name || '').toLowerCase();
-  const lnim = (nim || '').trim();
-  return (
-    lname.includes('testing') ||
-    lname.includes('dede') ||
-    lnim === '02405013' ||
-    lnim === '02405021' ||
-    lnim === '02405015' ||
-    lnim === '02405016' ||
-    lnim === '02405050' ||
-    lnim === '00000000'
-  );
+export function isExcludedClientAccount(
+  name?: string | null,
+  nim?: string | null,
+  isTestAccount?: boolean | null,
+): boolean {
+  return isExcludedTestAccountIdentity(name, nim, isTestAccount);
 }
 
 export function computeGroupAttendanceFromSessions(sessions: readonly DailyShiftSession[]): GroupMemberAttendance[] {

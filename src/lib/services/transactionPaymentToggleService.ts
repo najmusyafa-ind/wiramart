@@ -17,6 +17,11 @@ import {
 } from '@/lib/db/schema';
 import { AppError } from '@/lib/utils/helpers';
 import { getWibDateStr, resolveActiveDrawerShift } from '@/lib/services/activeShiftService';
+import {
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
 
 export const TogglePaymentMethodInputSchema = z.object({
   transactionId: z.string().uuid('ID transaksi tidak valid.'),
@@ -71,17 +76,30 @@ export async function toggleTransactionPaymentMethod(params: {
       eq(employees.isActive, true),
       isNull(employees.deletedAt),
     ),
-    columns: { id: true, fullName: true },
+    columns: { id: true, fullName: true, nim: true, isTestAccount: true },
   });
 
   if (!employee) {
     throw new AppError('FORBIDDEN', 'Akun karyawan tidak ditemukan atau tidak aktif.', 403);
   }
 
+  if (
+    shouldBlockTestMutationInProduction({
+      host: params.host,
+      fullName: employee.fullName,
+      nim: employee.nim,
+      isTestAccount: employee.isTestAccount,
+    })
+  ) {
+    throw new AppError(PRODUCTION_TEST_BLOCK_CODE, PRODUCTION_TEST_BLOCK_MESSAGE, 403);
+  }
+
   // 2. Resolusi shift laci kas aktif (mendukung shared drawer dalam shift yang sama)
   const drawerResolution = await resolveActiveDrawerShift({
     employeeId: employee.id,
     employeeName: employee.fullName,
+    employeeNim: employee.nim,
+    isTestAccount: employee.isTestAccount,
     host: params.host,
   });
 

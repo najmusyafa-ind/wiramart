@@ -4,10 +4,12 @@
 // Digunakan oleh Kiosk Presensi Bersama di komputer toko
 // =============================================================
 
+import { NextRequest } from 'next/server';
 import { eq, and, sql, isNull } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { shiftSchedules, employees, attendances, qrisSettings } from '@/lib/db/schema';
 import { apiOk, apiError } from '@/lib/utils/helpers';
+import { isProductionLiveEnv, isTestAccountIdentity } from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,8 +30,9 @@ function isPresentAttendanceStatus(status?: string | null): boolean {
   return Boolean(status && PRESENT_ATTENDANCE_STATUSES.has(status));
 }
 
-export async function GET(): Promise<Response> {
+export async function GET(req: NextRequest): Promise<Response> {
   try {
+    const hideTestAccounts = isProductionLiveEnv(req.headers.get('host'));
     const nowWib = new Date();
     const hariRaw = new Intl.DateTimeFormat('id-ID', {
       timeZone: 'Asia/Jakarta',
@@ -63,6 +66,7 @@ export async function GET(): Promise<Response> {
         employeeNim:     employees.nim,
         employeeProdi:   employees.programStudi,
         employeeJabatan: employees.jabatan,
+        employeeIsTest:  employees.isTestAccount,
         hasPin:          sql<boolean>`CASE WHEN ${employees.pinHash} IS NOT NULL THEN true ELSE false END`,
       })
       .from(shiftSchedules)
@@ -97,6 +101,7 @@ export async function GET(): Promise<Response> {
         empNim:         employees.nim,
         empProdi:       employees.programStudi,
         empJabatan:     employees.jabatan,
+        empIsTest:      employees.isTestAccount,
         empHasPin:      sql<boolean>`CASE WHEN ${employees.pinHash} IS NOT NULL THEN true ELSE false END`,
         schedSlotStart: shiftSchedules.slotStart,
         schedSlotEnd:   shiftSchedules.slotEnd,
@@ -174,6 +179,16 @@ export async function GET(): Promise<Response> {
       }
 
       if (s.employeeId && s.employeeName) {
+        if (
+          hideTestAccounts &&
+          isTestAccountIdentity({
+            fullName: s.employeeName,
+            nim: s.employeeNim,
+            isTestAccount: s.employeeIsTest,
+          })
+        ) {
+          continue;
+        }
         const att = attendanceMap.get(`${s.employeeId}_${s.scheduleId}`);
         const clockInStr = att?.clockInActual
           ? new Date(att.clockInActual).toLocaleTimeString('en-GB', {
@@ -212,6 +227,16 @@ export async function GET(): Promise<Response> {
 
     // Tambahkan personel Pengganti (Badal) yang hadir hari ini meski tidak ada di jadwal rutin hari ini
     for (const att of attendancesToday) {
+      if (
+        hideTestAccounts &&
+        isTestAccountIdentity({
+          fullName: att.empName,
+          nim: att.empNim,
+          isTestAccount: att.empIsTest,
+        })
+      ) {
+        continue;
+      }
       if (!isPresentAttendanceStatus(att.status)) continue;
       if (!att.schedSlotStart || !att.schedSlotEnd) continue;
       const key = `${att.schedSlotStart} - ${att.schedSlotEnd}`;
@@ -254,18 +279,30 @@ export async function GET(): Promise<Response> {
     }
 
     // Ambil daftar seluruh mahasiswa aktif untuk kemudahan Kasir Pengganti (Badal) & Oper Kasir
-    const allEmployees = await db
+    const rawEmployees = await db
       .select({
         id: employees.id,
         fullName: employees.fullName,
         nim: employees.nim,
         programStudi: employees.programStudi,
         jabatan: employees.jabatan,
+        isTestAccount: employees.isTestAccount,
         hasPin: sql<boolean>`CASE WHEN ${employees.pinHash} IS NOT NULL THEN true ELSE false END`,
       })
       .from(employees)
       .where(and(eq(employees.isActive, true), isNull(employees.deletedAt)))
       .orderBy(employees.fullName);
+
+    const allEmployees = rawEmployees
+      .filter((emp) => !hideTestAccounts || !isTestAccountIdentity(emp))
+      .map((emp) => ({
+        id: emp.id,
+        fullName: emp.fullName,
+        nim: emp.nim,
+        programStudi: emp.programStudi,
+        jabatan: emp.jabatan,
+        hasPin: emp.hasPin,
+      }));
 
     return apiOk({
       hari: dayOfWeek,

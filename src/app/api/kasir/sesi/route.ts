@@ -7,10 +7,11 @@
 import { NextRequest } from 'next/server';
 import { db } from '@/lib/db/client';
 import { employees, qrisSettings, shifts } from '@/lib/db/schema';
-import { eq, and, isNull, isNotNull, desc, sql } from 'drizzle-orm';
+import { eq, and, isNull, isNotNull, desc, notInArray, sql } from 'drizzle-orm';
 import { verifyJwt } from '@/lib/utils/auth';
 import { apiOk, apiError } from '@/lib/utils/helpers';
 import { resolveActiveDrawerShift, suggestOpeningSessionType } from '@/lib/services/activeShiftService';
+import { TEST_ACCOUNT_NAME_KEYWORDS, TEST_ACCOUNT_NIMS } from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,6 +39,7 @@ export async function GET(req: NextRequest) {
           jabatan: true,
           nim: true,
           programStudi: true,
+          isTestAccount: true,
           pinHash: true,
         },
       }),
@@ -66,6 +68,8 @@ export async function GET(req: NextRequest) {
       resolveActiveDrawerShift({
         employeeId: employee.id,
         employeeName: employee.fullName,
+        employeeNim: employee.nim,
+        isTestAccount: employee.isTestAccount,
         host: req.headers.get('host'),
         autoCloseStale: true,
       }),
@@ -81,9 +85,9 @@ export async function GET(req: NextRequest) {
           and(
             eq(shifts.status, 'CLOSED'),
             isNotNull(shifts.actualCash),
-            sql`LOWER(${employees.fullName}) NOT LIKE '%testing%'`,
-            sql`LOWER(${employees.fullName}) NOT LIKE '%dede%'`,
-            sql`${employees.nim} NOT IN ('02405013')`,
+            eq(employees.isTestAccount, false),
+            notInArray(sql`TRIM(${employees.nim})`, [...TEST_ACCOUNT_NIMS]),
+            ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${employees.fullName}) NOT LIKE ${`%${kw}%`}`),
           ),
         )
         .orderBy(desc(shifts.clockOut))

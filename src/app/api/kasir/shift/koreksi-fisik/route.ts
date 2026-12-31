@@ -7,11 +7,16 @@
 
 import { z } from 'zod';
 import { NextRequest } from 'next/server';
-import { and, eq, gt, lt, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
-import { shifts } from '@/lib/db/schema';
+import { employees, shifts } from '@/lib/db/schema';
 import { verifyJwt } from '@/lib/utils/auth';
 import { apiOk, apiError } from '@/lib/utils/helpers';
+import {
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
 import {
   MAX_GRACE_RECOUNTS,
   findActiveGraceShift,
@@ -36,6 +41,30 @@ export async function PATCH(req: NextRequest): Promise<Response> {
   const payload = await verifyJwt(req);
   if (!payload || payload.role !== 'employee') {
     return apiError('Unauthorized', 'UNAUTHORIZED', 401);
+  }
+
+  const actorEmp = await db.query.employees.findFirst({
+    where: and(
+      eq(employees.id, payload.sub as string),
+      eq(employees.isActive, true),
+      isNull(employees.deletedAt),
+    ),
+    columns: { id: true, fullName: true, nim: true, isTestAccount: true },
+  });
+
+  if (!actorEmp) {
+    return apiError('Akun kasir tidak aktif atau tidak ditemukan.', 'FORBIDDEN', 403);
+  }
+
+  if (
+    shouldBlockTestMutationInProduction({
+      host: req.headers.get('host'),
+      fullName: actorEmp.fullName,
+      nim: actorEmp.nim,
+      isTestAccount: actorEmp.isTestAccount,
+    })
+  ) {
+    return apiError(PRODUCTION_TEST_BLOCK_MESSAGE, PRODUCTION_TEST_BLOCK_CODE, 403);
   }
 
   let body: unknown;

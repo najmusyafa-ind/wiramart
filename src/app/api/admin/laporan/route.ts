@@ -11,7 +11,7 @@
 import { NextRequest } from 'next/server';
 import { db } from '@/lib/db/client';
 import { transactions, transactionItems, employees, shifts, transactionPayments, shiftCashMovements } from '@/lib/db/schema';
-import { eq, and, gte, lt, inArray, sql } from 'drizzle-orm';
+import { eq, and, gte, lt, inArray, notInArray, sql } from 'drizzle-orm';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import {
   classifyShiftDrawerAudit,
@@ -21,6 +21,7 @@ import {
   isPeriodKey,
   InvalidRangeError,
 } from '@/lib/finance/report';
+import { TEST_ACCOUNT_NAME_KEYWORDS, TEST_ACCOUNT_NIMS } from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -174,9 +175,9 @@ export async function GET(req: NextRequest) {
         and(
           gte(shifts.clockIn, range.start),
           lt(shifts.clockIn, range.endExclusive),
-          sql`LOWER(${employees.fullName}) NOT LIKE '%testing%'`,
-          sql`LOWER(${employees.fullName}) NOT LIKE '%dede%'`,
-          sql`${employees.nim} NOT IN ('02405013', '00000000')`,
+          eq(employees.isTestAccount, false),
+          notInArray(sql`TRIM(${employees.nim})`, [...TEST_ACCOUNT_NIMS]),
+          ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${employees.fullName}) NOT LIKE ${`%${kw}%`}`),
         ),
       )
       .orderBy(sql`${shifts.clockIn} DESC`)

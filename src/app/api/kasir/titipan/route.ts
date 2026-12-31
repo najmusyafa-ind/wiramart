@@ -32,6 +32,11 @@ import {
 import { verifyJwt } from '@/lib/utils/auth';
 import { apiOk, apiError } from '@/lib/utils/helpers';
 import {
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
+import {
   getWibDateStr,
   getWibMinutes,
   getWibSessionLabel,
@@ -339,10 +344,21 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   const emp = await db.query.employees.findFirst({
     where: and(eq(employees.id, payload.sub as string), eq(employees.isActive, true), isNull(employees.deletedAt)),
-    columns: { id: true, fullName: true, nim: true },
+    columns: { id: true, fullName: true, nim: true, isTestAccount: true },
   });
   if (!emp) {
     return apiError('Akun kasir tidak aktif.', 'FORBIDDEN', 403);
+  }
+
+  if (
+    shouldBlockTestMutationInProduction({
+      host: req.headers.get('host'),
+      fullName: emp.fullName,
+      nim: emp.nim,
+      isTestAccount: emp.isTestAccount,
+    })
+  ) {
+    return apiError(PRODUCTION_TEST_BLOCK_MESSAGE, PRODUCTION_TEST_BLOCK_CODE, 403);
   }
 
   let body: unknown;
@@ -479,10 +495,21 @@ export async function PATCH(req: NextRequest): Promise<Response> {
 
   const emp = await db.query.employees.findFirst({
     where: and(eq(employees.id, payload.sub as string), eq(employees.isActive, true), isNull(employees.deletedAt)),
-    columns: { id: true, fullName: true, nim: true },
+    columns: { id: true, fullName: true, nim: true, isTestAccount: true },
   });
   if (!emp) {
     return apiError('Akun kasir tidak aktif.', 'FORBIDDEN', 403);
+  }
+
+  if (
+    shouldBlockTestMutationInProduction({
+      host: req.headers.get('host'),
+      fullName: emp.fullName,
+      nim: emp.nim,
+      isTestAccount: emp.isTestAccount,
+    })
+  ) {
+    return apiError(PRODUCTION_TEST_BLOCK_MESSAGE, PRODUCTION_TEST_BLOCK_CODE, 403);
   }
 
   let body: unknown;
@@ -541,6 +568,8 @@ export async function PATCH(req: NextRequest): Promise<Response> {
     const activeRes = await resolveActiveDrawerShift({
       employeeId: emp.id,
       employeeName: emp.fullName,
+      employeeNim: emp.nim,
+      isTestAccount: emp.isTestAccount,
       host: req.headers.get('host'),
     });
     if (activeRes.activeShift) {

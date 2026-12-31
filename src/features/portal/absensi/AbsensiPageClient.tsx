@@ -1453,8 +1453,8 @@ export default function AbsensiPage() {
         );
       });
 
+      const end1 = 5 + summaryByEmployee.length - 1;
       if (summaryByEmployee.length > 0) {
-        const end1 = 5 + summaryByEmployee.length - 1;
         const tot1 = ws1.getRow(end1 + 1);
         tot1.height = 24;
         const avgHadir = Number((sumPctHadir / summaryByEmployee.length).toFixed(1));
@@ -1485,7 +1485,9 @@ export default function AbsensiPage() {
 
       applySheetLayout(ws1, {
         freezeRow: 4,
-        autoFilter: { from: { row: 4, column: 1 }, to: { row: 4, column: cols1.length } },
+        ...(end1 >= 5
+          ? { autoFilter: { from: { row: 4, column: 1 }, to: { row: end1, column: cols1.length } } }
+          : {}),
         orientation: 'landscape',
       });
 
@@ -1571,8 +1573,8 @@ export default function AbsensiPage() {
         );
       });
 
+      const end2 = 5 + records.length - 1;
       if (records.length > 0) {
-        const end2 = 5 + records.length - 1;
         const tot2 = ws2.getRow(end2 + 1);
         tot2.height = 24;
         cols2.forEach((c, cIdx) => {
@@ -1591,7 +1593,9 @@ export default function AbsensiPage() {
 
       applySheetLayout(ws2, {
         freezeRow: 4,
-        autoFilter: { from: { row: 4, column: 1 }, to: { row: 4, column: cols2.length } },
+        ...(end2 >= 5
+          ? { autoFilter: { from: { row: 4, column: 1 }, to: { row: end2, column: cols2.length } } }
+          : {}),
         orientation: 'landscape',
       });
 

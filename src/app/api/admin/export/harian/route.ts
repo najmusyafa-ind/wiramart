@@ -46,6 +46,7 @@ import { resolveShiftSessionsBatch } from '@/lib/services/activeShiftService';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 export const maxDuration = 60;
 
 const SQL_IN_CHUNK_SIZE = 1_500;
@@ -101,6 +102,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         notes: shifts.notes,
         kasirName: employees.fullName,
         kasirNim: employees.nim,
+        kasirIsTestAccount: employees.isTestAccount,
       })
       .from(shifts)
       .innerJoin(employees, eq(shifts.employeeId, employees.id))
@@ -111,7 +113,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const isShiftTruncated = rawShiftList.length > EXPORT_MAX_ROWS;
     const shiftList = rawShiftList
       .slice(0, EXPORT_MAX_ROWS)
-      .filter((sh) => !isExcludedTestAccount(sh.kasirName, sh.kasirNim));
+      .filter((sh) => !isExcludedTestAccount(sh.kasirName, sh.kasirNim, sh.kasirIsTestAccount));
 
     const sesiByShift = await resolveShiftSessionsBatch(
       shiftList.map((sh) => ({
@@ -519,10 +521,14 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       let totCashOut = 0;
       let totCashIn = 0;
       let totExpected = 0;
+      let totModalAwalClosed = 0;
+      let totCashSalesClosed = 0;
+      let totCashOutClosed = 0;
+      let totCashInClosed = 0;
       let totExpectedClosed = 0;
       let totActual = 0;
-      let hasClosedShift = false;
-      let hasActiveShift = false;
+      let countedShiftCount = 0;
+      let activeShiftCount = 0;
       let uncountedClosedCount = 0;
 
       shiftList.forEach((sh, idx) => {
@@ -549,18 +555,18 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         totCashOut += cashOut;
         totCashIn += cashIn;
         totExpected += expectedCash;
-        let hasUncountedClosedShift = false;
         if (actualCash !== null) {
-          totActual += actualCash;
+          totModalAwalClosed += modalAwal;
+          totCashSalesClosed += cashSales;
+          totCashOutClosed += cashOut;
+          totCashInClosed += cashIn;
           totExpectedClosed += expectedCash;
-          hasClosedShift = true;
+          totActual += actualCash;
+          countedShiftCount++;
         } else if (sh.status === 'CLOSED') {
-          hasUncountedClosedShift = true;
-        } else {
-          hasActiveShift = true;
-        }
-        if (hasUncountedClosedShift) {
           uncountedClosedCount++;
+        } else {
+          activeShiftCount++;
         }
 
         const shiftBadge =
@@ -631,31 +637,52 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       });
 
       const shiftEndRow = curRow - 1;
-      const totDiscrepancy = hasClosedShift ? totActual - totExpectedClosed : null;
+      const hasClosedShift = countedShiftCount > 0;
+      const hasActiveShift = activeShiftCount > 0;
       const hasUncountedClosed = uncountedClosedCount > 0;
+      const hasUncountedShifts = hasActiveShift || hasUncountedClosed;
+      const totDiscrepancy = hasClosedShift ? totActual - totExpectedClosed : null;
       const totRow = ws.getRow(curRow);
       totRow.height = 24;
-      totRow.getCell(2).value = `TOTAL (${shiftList.length} Shift)`;
-      totRow.getCell(3).value = hasUncountedClosed
-        ? `Mencakup ${uncountedClosedCount} shift auto-close belum hitung fisik`
-        : hasActiveShift && hasClosedShift
-          ? 'Mencakup shift berjalan (selisih dihitung dari shift tutup)'
-          : 'Semua Sesi Shift';
+
+      // Pastikan baris TOTAL 100% konsisten secara horizontal (E+F-G+H = I dan J-I = K):
+      // Bila ada campuran shift terhitung & shift aktif/auto-close tanpa hitung fisik,
+      // gunakan SUMIFS(..., J, ">=0") agar hanya shift yang memiliki Fisik Laci (actualCash) yang dijumlahkan.
+      const useCountedOnly = hasClosedShift && hasUncountedShifts;
+      const jRange = `J${shiftStartRow}:J${shiftEndRow}`;
+      const makeSumFormula = (col: string, allResult: number, countedResult: number) =>
+        useCountedOnly
+          ? { formula: `SUMIFS(${col}${shiftStartRow}:${col}${shiftEndRow},${jRange},">=0")`, result: countedResult }
+          : { formula: `SUM(${col}${shiftStartRow}:${col}${shiftEndRow})`, result: allResult };
+
+      totRow.getCell(2).value = useCountedOnly
+        ? `TOTAL TERHITUNG (${countedShiftCount}/${shiftList.length} Shift)`
+        : `TOTAL (${shiftList.length} Shift)`;
+      totRow.getCell(3).value = useCountedOnly
+        ? `Hanya ${countedShiftCount} shift dengan hitung fisik laci`
+        : hasUncountedClosed
+          ? `${uncountedClosedCount} shift auto-close belum hitung fisik`
+          : hasActiveShift
+            ? `${activeShiftCount} shift masih berjalan`
+            : 'Semua Sesi Shift';
       totRow.getCell(4).value =
         range.startDate === range.endDate ? range.startDate : `${range.startDate} s/d ${range.endDate}`;
-      totRow.getCell(5).value = { formula: `SUM(E${shiftStartRow}:E${shiftEndRow})`, result: totModalAwal };
-      totRow.getCell(6).value = { formula: `SUM(F${shiftStartRow}:F${shiftEndRow})`, result: totCashSales };
-      totRow.getCell(7).value = { formula: `SUM(G${shiftStartRow}:G${shiftEndRow})`, result: totCashOut };
-      totRow.getCell(8).value = { formula: `SUM(H${shiftStartRow}:H${shiftEndRow})`, result: totCashIn };
-      totRow.getCell(9).value = { formula: `SUM(I${shiftStartRow}:I${shiftEndRow})`, result: totExpected };
+      totRow.getCell(5).value = makeSumFormula('E', totModalAwal, totModalAwalClosed);
+      totRow.getCell(6).value = makeSumFormula('F', totCashSales, totCashSalesClosed);
+      totRow.getCell(7).value = makeSumFormula('G', totCashOut, totCashOutClosed);
+      totRow.getCell(8).value = makeSumFormula('H', totCashIn, totCashInClosed);
+      totRow.getCell(9).value = {
+        formula: `E${curRow}+F${curRow}-G${curRow}+H${curRow}`,
+        result: useCountedOnly ? totExpectedClosed : totExpected,
+      };
       totRow.getCell(10).value = hasClosedShift
-        ? { formula: `SUM(J${shiftStartRow}:J${shiftEndRow})`, result: totActual }
+        ? { formula: `SUM(${jRange})`, result: totActual }
         : hasUncountedClosed
           ? 'Belum Dihitung'
           : 'Belum Ditutup';
       totRow.getCell(11).value =
         totDiscrepancy !== null
-          ? { formula: `SUM(K${shiftStartRow}:K${shiftEndRow})`, result: totDiscrepancy }
+          ? { formula: `J${curRow}-I${curRow}`, result: totDiscrepancy }
           : '—';
       totRow.getCell(12).value = hasUncountedClosed
         ? 'PERLU AUDIT'
@@ -693,6 +720,24 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       totRow.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
       totRow.getCell(12).alignment = { horizontal: 'center', vertical: 'middle' };
       curRow++;
+
+      if (hasUncountedShifts) {
+        const uncountedExpected = Math.round(totExpected - totExpectedClosed);
+        const detailParts: string[] = [];
+        if (activeShiftCount > 0) detailParts.push(`${activeShiftCount} shift masih berjalan`);
+        if (uncountedClosedCount > 0) detailParts.push(`${uncountedClosedCount} shift auto-close tanpa hitung fisik`);
+        ws.mergeCells(`B${curRow}:L${curRow}`);
+        const noteCell = ws.getCell(`B${curRow}`);
+        noteCell.value = sanitizeExcelText(
+          useCountedOnly
+            ? `Catatan Audit Laci: Baris TOTAL hanya menjumlahkan ${countedShiftCount} shift yang sudah memiliki hitung fisik agar Kas Ekspektasi, Fisik Laci, dan Selisih Kas konsisten horizontal. Terdapat ${detailParts.join(' & ')} di luar total (Kas Ekspektasi belum dihitung: Rp ${uncountedExpected.toLocaleString('id-ID')}).`
+            : `Catatan Audit Laci: Belum ada shift dengan hitung fisik laci (${detailParts.join(' & ')}; total Kas Ekspektasi: Rp ${Math.round(totExpected).toLocaleString('id-ID')}).`,
+        );
+        noteCell.font = { name: 'Calibri', italic: true, size: 9, color: { argb: SERVER_EXCEL_COLOR.SUBTITLE_TEXT } };
+        noteCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+        ws.getRow(curRow).height = 24;
+        curRow++;
+      }
     }
 
     // ── SECTION 4: INTEGRITAS & PENGESAHAN ────────────────────

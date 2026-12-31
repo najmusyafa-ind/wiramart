@@ -16,7 +16,11 @@ export async function POST(req: NextRequest) {
     req.headers.get('x-real-ip')?.trim() ||
     'unknown';
   try {
-    const result = await submitSelfIzin({ rawBody: body, clientIp });
+    const result = await submitSelfIzin({
+      rawBody: body,
+      clientIp,
+      host: req.headers.get('host'),
+    });
     return apiOk(result, undefined, 201);
   } catch (err) {
     if (err instanceof AppError) return apiError(err.message, err.code, err.statusCode);

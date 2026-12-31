@@ -149,6 +149,8 @@ export const employees = pgTable(
       .references(() => admins.id),
     // TRUE jika mahasiswa daftar mandiri (bukan diinput developer)
     isSelfRegistered: boolean('is_self_registered').notNull().default(false),
+    // TRUE jika akun uji/pengembang (SSOT isolasi produksi & laporan)
+    isTestAccount: boolean('is_test_account').notNull().default(false),
     // Peran Ketua Shift / Admin Kasir (Pemegang PIN Laci)
     isKetuaShift: boolean('is_ketua_shift').notNull().default(false),
     pinHash: text('pin_hash'),

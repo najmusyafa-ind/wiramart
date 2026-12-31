@@ -24,6 +24,7 @@ import {
   type PeriodKey,
 } from '@/lib/finance/report';
 import { resolveShiftSessionsBatch } from '@/lib/services/activeShiftService';
+import { isExcludedTestAccountIdentity } from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 
@@ -108,6 +109,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         kasirNim: employees.nim,
         kasirProdi: employees.programStudi,
         kasirJabatan: employees.jabatan,
+        kasirIsTestAccount: employees.isTestAccount,
       })
       .from(shifts)
       .innerJoin(employees, eq(shifts.employeeId, employees.id))
@@ -163,7 +165,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       ),
       with: {
         employee: {
-          columns: { id: true, fullName: true, nim: true, programStudi: true, jabatan: true },
+          columns: { id: true, fullName: true, nim: true, programStudi: true, jabatan: true, isTestAccount: true },
         },
         schedule: {
           columns: { dayOfWeek: true, slotStart: true, slotEnd: true },
@@ -263,6 +265,9 @@ export async function GET(req: NextRequest): Promise<Response> {
       // Petakan absensi ke shift pada tanggal tersebut (STRICT SESSION BOUNDARY — anti 7-orang bug & aman dobel shift)
       const unmatchedAttendees: typeof rawAttendees = [];
       for (const att of rawAttendees) {
+        if (isExcludedTestAccountIdentity(att.employee.fullName, att.employee.nim, att.employee.isTestAccount)) {
+          continue;
+        }
         let matchedShift: typeof shiftsOnDate[0] | undefined;
 
         if (att.shiftId) {
@@ -324,7 +329,7 @@ export async function GET(req: NextRequest): Promise<Response> {
 
       // Auto-integrasi kasir shift jika belum masuk daftar hadir
       for (const s of shiftsOnDate) {
-        const isTesting = s.kasirName.toLowerCase().includes('testing') || s.kasirNim === '02405013';
+        const isTesting = isExcludedTestAccountIdentity(s.kasirName, s.kasirNim, s.kasirIsTestAccount);
         if (isTesting) continue;
         const group = shiftPoolMap.get(s.id)!;
         if (!group.attendees.some((x) => x.employee.id === s.employeeId)) {
@@ -353,6 +358,7 @@ export async function GET(req: NextRequest): Promise<Response> {
               nim: s.kasirNim,
               programStudi: s.kasirProdi,
               jabatan: s.kasirJabatan || 'Kasir',
+              isTestAccount: s.kasirIsTestAccount,
             },
             schedule: {
               slotStart: sesi === 'Siang' ? '11:30' : '07:30',

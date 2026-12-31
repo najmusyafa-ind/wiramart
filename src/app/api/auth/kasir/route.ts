@@ -16,6 +16,7 @@ import { signAccessToken, signRefreshToken } from '@/lib/utils/auth';
 import { apiError, isStrictNameMatch, isStrictProdiMatch } from '@/lib/utils/helpers';
 import { kasirAuthLimiter } from '@/lib/utils/rate-limit';
 import { resolveAttendanceLateness } from '@/lib/services/attendanceLatenessService';
+import { isTestAccountIdentity } from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 
@@ -100,6 +101,7 @@ export async function POST(request: Request): Promise<Response> {
     jabatan: true,
     nim: true,
     programStudi: true,
+    isTestAccount: true,
     pinHash: true,
     pinFailedAttempts: true,
     pinLockedUntil: true,
@@ -295,84 +297,93 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
 
+  const isTestEmp = isTestAccountIdentity({
+    fullName: employee.fullName,
+    nim: employee.nim,
+    isTestAccount: employee.isTestAccount,
+  });
+
   // 5b. Catat absensi (HADIR / TELAT) — sinkron (await) dengan error guard terisolasi
   // Menjamin baris absensi tidak hilang diam-diam di lingkungan serverless Vercel
-  try {
-    const nowWib = new Date();
-    // Tentukan hari dalam Bahasa Indonesia (Asia/Jakarta)
-    const hariWib = new Intl.DateTimeFormat('id-ID', {
-      timeZone: 'Asia/Jakarta',
-      weekday: 'long',
-    }).format(nowWib).toUpperCase() as
-      'SENIN' | 'SELASA' | 'RABU' | 'KAMIS' | 'JUMAT' | 'SABTU' | 'MINGGU';
+  // Akun uji/pengembang TIDAK pernah dicatat absensi otomatis (LOGIN_AUTO).
+  if (!isTestEmp) {
+    try {
+      const nowWib = new Date();
+      // Tentukan hari dalam Bahasa Indonesia (Asia/Jakarta)
+      const hariWib = new Intl.DateTimeFormat('id-ID', {
+        timeZone: 'Asia/Jakarta',
+        weekday: 'long',
+      }).format(nowWib).toUpperCase() as
+        'SENIN' | 'SELASA' | 'RABU' | 'KAMIS' | 'JUMAT' | 'SABTU' | 'MINGGU';
 
-    const tanggalHari = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Jakarta',
-    }).format(nowWib);
+      const tanggalHari = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Jakarta',
+      }).format(nowWib);
 
-    const jamMenitSekarang = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Jakarta',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(nowWib); // 'HH:MM'
+      const jamMenitSekarang = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Jakarta',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(nowWib); // 'HH:MM'
 
-    // Ambil SEMUA slot jadwal karyawan hari ini
-    const allSlotsHariIni = await db
-      .select({
-        id:        shiftSchedules.id,
-        slotStart: shiftSchedules.slotStart,
-        slotEnd:   shiftSchedules.slotEnd,
-      })
-      .from(shiftSchedules)
-      .where(and(
-        eq(shiftSchedules.employeeId, employee.id),
-        eq(shiftSchedules.dayOfWeek, hariWib),
-        eq(shiftSchedules.isActive, true),
-      ));
-
-    if (allSlotsHariIni.length > 0) {
-      // Konversi login time ke total menit sejak tengah malam
-      const [jamAktual, menitAktual] = jamMenitSekarang.split(':').map(Number);
-      const loginMenit = (jamAktual ?? 0) * 60 + (menitAktual ?? 0);
-
-      let jadwalHariIni = allSlotsHariIni[0]!;
-      let bestStartMenit = -1;
-
-      for (const slot of allSlotsHariIni) {
-        const [sH, sM] = slot.slotStart.split(':').map(Number);
-        const slotStartMenit = (sH ?? 0) * 60 + (sM ?? 0);
-        if (slotStartMenit <= loginMenit && slotStartMenit > bestStartMenit) {
-          bestStartMenit = slotStartMenit;
-          jadwalHariIni  = slot;
-        }
-      }
-
-      const { status: attStatus, lateMinutes } = await resolveAttendanceLateness({
-        nowWib,
-        attendanceDate: tanggalHari,
-        slotStart: jadwalHariIni.slotStart,
-        isSubstitute: false,
-      });
-
-      await db
-        .insert(attendances)
-        .values({
-          employeeId:         employee.id,
-          scheduleId:         jadwalHariIni.id,
-          attendanceDate:     tanggalHari,
-          status:             attStatus,
-          shiftId:            shiftToUseId,
-          clockInActual:      nowWib,
-          lateMinutes,
-          roleTask:           'Kasir',
-          verificationSource: 'LOGIN_AUTO',
-          isSubstitute:       false,
+      // Ambil SEMUA slot jadwal karyawan hari ini
+      const allSlotsHariIni = await db
+        .select({
+          id:        shiftSchedules.id,
+          slotStart: shiftSchedules.slotStart,
+          slotEnd:   shiftSchedules.slotEnd,
         })
-        .onConflictDoNothing();
+        .from(shiftSchedules)
+        .where(and(
+          eq(shiftSchedules.employeeId, employee.id),
+          eq(shiftSchedules.dayOfWeek, hariWib),
+          eq(shiftSchedules.isActive, true),
+        ));
+
+      if (allSlotsHariIni.length > 0) {
+        // Konversi login time ke total menit sejak tengah malam
+        const [jamAktual, menitAktual] = jamMenitSekarang.split(':').map(Number);
+        const loginMenit = (jamAktual ?? 0) * 60 + (menitAktual ?? 0);
+
+        let jadwalHariIni = allSlotsHariIni[0]!;
+        let bestStartMenit = -1;
+
+        for (const slot of allSlotsHariIni) {
+          const [sH, sM] = slot.slotStart.split(':').map(Number);
+          const slotStartMenit = (sH ?? 0) * 60 + (sM ?? 0);
+          if (slotStartMenit <= loginMenit && slotStartMenit > bestStartMenit) {
+            bestStartMenit = slotStartMenit;
+            jadwalHariIni  = slot;
+          }
+        }
+
+        const { status: attStatus, lateMinutes } = await resolveAttendanceLateness({
+          nowWib,
+          attendanceDate: tanggalHari,
+          slotStart: jadwalHariIni.slotStart,
+          isSubstitute: false,
+        });
+
+        await db
+          .insert(attendances)
+          .values({
+            employeeId:         employee.id,
+            scheduleId:         jadwalHariIni.id,
+            attendanceDate:     tanggalHari,
+            status:             attStatus,
+            shiftId:            shiftToUseId,
+            clockInActual:      nowWib,
+            lateMinutes,
+            roleTask:           'Kasir',
+            verificationSource: 'LOGIN_AUTO',
+            isSubstitute:       false,
+          })
+          .onConflictDoNothing();
+      }
+    } catch (attErr) {
+      // Toleran: kegagalan presensi tidak boleh memblokir kasir untuk bertugas
+      console.error('[Attendance] Gagal mencatat absensi kasir:', attErr);
     }
-  } catch (attErr) {
-    // Toleran: kegagalan presensi tidak boleh memblokir kasir untuk bertugas
-    console.error('[Attendance] Gagal mencatat absensi kasir:', attErr);
   }
 
   // 6. Generate tokens
@@ -381,6 +392,8 @@ export async function POST(request: Request): Promise<Response> {
     role: 'employee',
     shiftId: shiftToUseId,
     name: employee.fullName,
+    nim: employee.nim,
+    isTestAccount: isTestEmp,
   });
   const refreshToken = await signRefreshToken(employee.id, 'employee');
 

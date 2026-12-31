@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
   Image as ImageIcon,
   Loader2,
@@ -25,6 +26,11 @@ import type {
   PurchaseReceiptCategory,
   PurchaseReceiptUploaderRole,
 } from '@/lib/db/schema';
+import {
+  exportSelectedRowsToExcel,
+  todayWibSlug,
+  type SelectedExcelColumn,
+} from '@/lib/utils/exportSelectedExcel';
 
 type PortalRole = 'MANAGER' | 'ADMIN_SHIFT' | 'GUDANG';
 
@@ -222,6 +228,7 @@ export default function NotaBelanjaPanel({ portalRole, onOpexSynced }: NotaBelan
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   // Modals
   const [viewingItem, setViewingItem] = useState<ReceiptItem | null>(null);
@@ -351,6 +358,108 @@ export default function NotaBelanjaPanel({ portalRole, onOpexSynced }: NotaBelan
     setToastMsg(msg);
     setTimeout(() => setToastMsg((curr) => (curr === msg ? '' : curr)), 4000);
   }, []);
+
+  async function handleExportExcel(): Promise<void> {
+    setExportingExcel(true);
+    try {
+      const collected: ReceiptItem[] = [];
+      const seenIds = new Set<string>();
+      const MAX_PAGES = 50;
+      let currentPage = 1;
+      let totalPages = 1;
+
+      while (currentPage <= totalPages && currentPage <= MAX_PAGES) {
+        const qs = new URLSearchParams({
+          category,
+          month,
+          page: String(currentPage),
+          limit: '60',
+        });
+        if (debouncedSearch) qs.set('search', debouncedSearch);
+
+        const res = await fetch(`/api/nota-belanja?${qs.toString()}`, {
+          headers: { 'x-portal-scope': scopeHeader },
+        });
+        const json = (await res.json()) as {
+          success?: boolean;
+          data?: ApiResponseData;
+          error?: string;
+        };
+        if (!res.ok || !json.success || !json.data) {
+          throw new Error(json.error ?? 'Gagal mengambil arsip nota belanja.');
+        }
+        for (const item of json.data.items) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            collected.push(item);
+          }
+        }
+        totalPages = Math.max(1, json.data.pagination.totalPages);
+        if (json.data.items.length === 0) break;
+        currentPage += 1;
+      }
+
+      if (collected.length === 0) {
+        window.alert('Tidak ada data nota untuk diekspor pada filter ini.');
+        return;
+      }
+
+      const monthSubtitle = month === 'ALL' ? 'Semua Bulan' : formatMonthLabel(month);
+      const catSubtitle =
+        category === 'FINANCIAL'
+          ? 'Nota Keuangan'
+          : category === 'ALL'
+            ? 'Semua Kategori'
+            : (CATEGORY_META[category]?.label ?? category);
+
+      const columns: SelectedExcelColumn<ReceiptItem>[] = [
+        { header: 'Tanggal Nota', key: 'receiptDate', width: 14, format: 'text', aggregate: 'count', value: (r) => r.receiptDate ?? 'Tanpa Tanggal' },
+        { header: 'Kategori', key: 'category', width: 18, format: 'text', aggregate: 'none', value: (r) => CATEGORY_META[r.category]?.label ?? r.category },
+        { header: 'Toko / Mitra', key: 'merchantName', width: 28, format: 'text', aggregate: 'none', value: (r) => r.merchantName },
+        { header: 'No. Invoice', key: 'invoiceNumber', width: 18, format: 'text', aggregate: 'none', value: (r) => r.invoiceNumber ?? '—' },
+        { header: 'Status Bayar', key: 'paymentStatus', width: 14, format: 'text', aggregate: 'none', value: (r) => r.paymentStatus ?? '—' },
+      ];
+
+      if (isManager) {
+        columns.push(
+          { header: 'Total Nota (Rp)', key: 'totalAmount', width: 18, format: 'currency', aggregate: 'sum', value: (r) => r.totalAmount ?? 0 },
+          { header: 'Belanja Stok (Rp)', key: 'stockAmount', width: 18, format: 'currency', aggregate: 'sum', value: (r) => r.stockAmount ?? 0 },
+          { header: 'Operasional (Rp)', key: 'operationalAmount', width: 18, format: 'currency', aggregate: 'sum', value: (r) => r.operationalAmount ?? 0 },
+          { header: 'Titipan Mitra (Rp)', key: 'consignmentAmount', width: 18, format: 'currency', aggregate: 'sum', value: (r) => r.consignmentAmount ?? 0 },
+          { header: 'Sinkron Opex', key: 'linkedExpenseId', width: 14, format: 'text', aggregate: 'none', value: (r) => (r.linkedExpenseId ? 'YA' : 'TIDAK') },
+        );
+      } else if (!isGudang) {
+        columns.push({
+          header: 'Total Nota (Rp)',
+          key: 'totalAmount',
+          width: 18,
+          format: 'currency',
+          aggregate: 'sum',
+          value: (r) => r.totalAmount ?? 0,
+        });
+      }
+
+      columns.push(
+        { header: 'Keterangan', key: 'description', width: 34, format: 'text', aggregate: 'none', value: (r) => r.description || r.operationalItems || '—' },
+        { header: 'Pengunggah', key: 'uploadedByName', width: 22, format: 'text', aggregate: 'none', value: (r) => r.uploadedByName },
+        { header: 'Peran', key: 'uploadedByRole', width: 16, format: 'text', aggregate: 'none', value: (r) => ROLE_LABELS[r.uploadedByRole] ?? r.uploadedByRole },
+      );
+
+      await exportSelectedRowsToExcel({
+        filename: `arsip-nota-belanja-wiramart-${month === 'ALL' ? todayWibSlug() : month}.xlsx`,
+        sheetName: 'Arsip Nota Belanja',
+        title: 'ARSIP NOTA BELANJA & OPERASIONAL — WIRAMART UNPERBA',
+        subtitle: `Kategori: ${catSubtitle} · Bulan: ${monthSubtitle}`,
+        rows: collected,
+        columns,
+      });
+    } catch (err) {
+      console.error('[NotaBelanjaPanel] Export Excel gagal:', err);
+      window.alert('Gagal mengekspor arsip nota ke Excel.');
+    } finally {
+      setExportingExcel(false);
+    }
+  }
 
   function resetUploadForm() {
     if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
@@ -606,30 +715,62 @@ export default function NotaBelanjaPanel({ portalRole, onOpexSynced }: NotaBelan
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            resetUploadForm();
-            setShowUploadModal(true);
-          }}
-          className="btn btn-primary"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            minHeight: 42,
-            padding: '0 16px',
-            borderRadius: 10,
-            fontWeight: 700,
-            fontSize: '0.84rem',
-            cursor: 'pointer',
-            flexShrink: 0,
-            transition: 'transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.16s cubic-bezier(0.16, 1, 0.3, 1)',
-          }}
-        >
-          <Plus size={16} aria-hidden="true" />
-          <span>Unggah Foto Nota</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flexShrink: 0 }}>
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={exportingExcel || loading || !data || data.pagination.totalCount === 0}
+            className="btn btn-secondary"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              minHeight: 42,
+              padding: '0 14px',
+              borderRadius: 10,
+              fontWeight: 700,
+              fontSize: '0.82rem',
+              cursor:
+                exportingExcel || loading || !data || data.pagination.totalCount === 0
+                  ? 'not-allowed'
+                  : 'pointer',
+              opacity:
+                exportingExcel || loading || !data || data.pagination.totalCount === 0 ? 0.55 : 1,
+            }}
+          >
+            {exportingExcel ? (
+              <Loader2 size={15} className="spin-icon" aria-hidden="true" />
+            ) : (
+              <FileSpreadsheet size={15} aria-hidden="true" />
+            )}
+            <span>{exportingExcel ? 'Menyiapkan...' : 'Ekspor Excel'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              resetUploadForm();
+              setShowUploadModal(true);
+            }}
+            className="btn btn-primary"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              minHeight: 42,
+              padding: '0 16px',
+              borderRadius: 10,
+              fontWeight: 700,
+              fontSize: '0.84rem',
+              cursor: 'pointer',
+              flexShrink: 0,
+              transition: 'transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.16s cubic-bezier(0.16, 1, 0.3, 1)',
+            }}
+          >
+            <Plus size={16} aria-hidden="true" />
+            <span>Unggah Foto Nota</span>
+          </button>
+        </div>
       </div>
 
       {/* ── Toast Notification ── */}

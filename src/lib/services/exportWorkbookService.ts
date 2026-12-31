@@ -41,6 +41,7 @@ import {
   type PayrollSlipSessionInput,
   type PayrollWorkbookInput,
 } from '@/lib/utils/payrollSlipExcelBuilder';
+import { isExcludedTestAccountIdentity } from '@/lib/utils/testAccountGuard';
 
 export const EXPORT_MAX_ROWS = 10_000;
 
@@ -96,6 +97,7 @@ export const TOTAL_FILL: ExcelJS.Fill = {
 export function sanitizeExcelText(v: string | null | undefined): string {
   const str = String(v ?? '').trim();
   if (!str) return '';
+  if (str === '-') return '-';
   if (/^[=+\-@\t\r]/.test(str)) {
     return `'${str}`;
   }
@@ -123,15 +125,12 @@ export function fmtWibDateTime(d: Date | string | null | undefined): string {
   }).format(dateObj);
 }
 
-export function isExcludedTestAccount(name: string | null | undefined, nim: string | null | undefined): boolean {
-  const lname = (name ?? '').toLowerCase();
-  const lnim = (nim ?? '').toLowerCase();
-  return (
-    lname.includes('testing') ||
-    lname.includes('dede') ||
-    lnim === '02405013' ||
-    lnim === '00000000'
-  );
+export function isExcludedTestAccount(
+  name: string | null | undefined,
+  nim: string | null | undefined,
+  isTestAccount?: boolean | null,
+): boolean {
+  return isExcludedTestAccountIdentity(name, nim, isTestAccount);
 }
 
 export function colLetter(col1Based: number): string {
@@ -416,7 +415,7 @@ export function setHeaderRow(
 }
 
 // =============================================================
-// BAGIAN 1: LAPORAN PENJUALAN & KEUANGAN LENGKAP (7 SHEETS)
+// BAGIAN 1: LAPORAN PENJUALAN & KEUANGAN LENGKAP (9 SHEETS)
 // =============================================================
 export interface ExportWorkbookResult {
   buffer: Buffer;
@@ -715,6 +714,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
       employeeId: transactions.employeeId,
       fullName: employees.fullName,
       nim: employees.nim,
+      isTestAccount: employees.isTestAccount,
       txCount: sql<number>`COUNT(*) FILTER (WHERE ${transactions.status} = 'COMPLETED')`,
       voidCount: sql<number>`COUNT(*) FILTER (WHERE ${transactions.status} = 'VOID')`,
       omzet: sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${transactions.status} = 'COMPLETED'), 0)`,
@@ -724,7 +724,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     .from(transactions)
     .innerJoin(employees, eq(transactions.employeeId, employees.id))
     .where(baseTxCond)
-    .groupBy(transactions.employeeId, employees.fullName, employees.nim);
+    .groupBy(transactions.employeeId, employees.fullName, employees.nim, employees.isTestAccount);
 
   const cashierPayRows = await db
     .select({
@@ -752,7 +752,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
   const hppByEmp = new Map(cashierHppRows.map((h) => [h.employeeId, h]));
 
   const cashierClean = cashierTxRows
-    .filter((c) => !isExcludedTestAccount(c.fullName, c.nim))
+    .filter((c) => !isExcludedTestAccount(c.fullName, c.nim, c.isTestAccount))
     .map((c) => {
       const p = payByEmp.get(c.employeeId);
       const h = hppByEmp.get(c.employeeId);
@@ -996,6 +996,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
       id: shifts.id,
       kasirName: employees.fullName,
       kasirNim: employees.nim,
+      kasirIsTestAccount: employees.isTestAccount,
       clockIn: shifts.clockIn,
       clockOut: shifts.clockOut,
       status: shifts.status,
@@ -1011,7 +1012,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
     .orderBy(desc(shifts.clockIn))
     .limit(EXPORT_MAX_ROWS);
 
-  const cleanShifts = rawShifts.filter((s) => !isExcludedTestAccount(s.kasirName, s.kasirNim));
+  const cleanShifts = rawShifts.filter((s) => !isExcludedTestAccount(s.kasirName, s.kasirNim, s.kasirIsTestAccount));
   const shiftIds = cleanShifts.map((s) => s.id);
   const shiftSalesMap = new Map<string, { cash: number; qris: number; txCount: number }>();
   const shiftCashMoveMap = new Map<string, { cashIn: number; cashOut: number }>();
@@ -1311,7 +1312,7 @@ export async function buildSalesReportWorkbook(range: ReportRange): Promise<Expo
   rowCounts['Biaya Operasional'] = expRows.length;
 
   // ── Sheet 8 & 9: Rekap Gaji Per Shift & Semua Slip Gaji (1 File All-in-One) ──
-  const payrollReport = await computePerShiftPayrollReport(range);
+  const payrollReport = await computePerShiftPayrollReport(range, null, { readOnly: true });
   const payrollInput = mapPayrollReportToWorkbookInput(payrollReport);
   appendShiftPayrollRecapSheet(wb, payrollInput, generatedWib);
   appendAllShiftSlipsSheet(wb, payrollInput, generatedWib);
@@ -1467,7 +1468,7 @@ export async function buildPayrollSlipsWorkbook(range: ReportRange): Promise<Exp
   wb.calcProperties.fullCalcOnLoad = true;
 
   const generatedWib = fmtWibDateTime(new Date());
-  const payrollReport = await computePerShiftPayrollReport(range);
+  const payrollReport = await computePerShiftPayrollReport(range, null, { readOnly: true });
   const input = mapPayrollReportToWorkbookInput(payrollReport);
 
   appendFullPayrollWorkbookSheets(wb, input, generatedWib);
@@ -1524,8 +1525,8 @@ export async function buildBackupWorkbook(params: {
     const fin = await getFinancialReport(range);
     summaryBlock = [
       ['Omzet Penjualan Bersih (COMPLETED)', fin.summary.omzet, `${fin.summary.txCount} transaksi sukses (non-testing)`],
-      ['  - Cash', fin.summary.omzetCash, 'Termasuk porsi tunai split payment'],
-      ['  - QRIS', fin.summary.omzetQris, 'Termasuk porsi QRIS split payment'],
+      ['Rincian Tunai', fin.summary.omzetCash, 'Termasuk porsi tunai split payment'],
+      ['Rincian QRIS', fin.summary.omzetQris, 'Termasuk porsi QRIS split payment'],
       ['HPP Terjual (Verified)', fin.summary.hppTerjual, 'Modal pokok barang terjual'],
       ['Laba Kotor (Gross Profit)', fin.summary.labaKotor, fin.summary.labaLengkap ? 'Laba lengkap' : 'Sebagian item belum memiliki HPP'],
       ['Biaya Operasional + Paten', fin.summary.biayaOperasional, 'Biaya harian + paten bulanan'],
@@ -1812,13 +1813,14 @@ export async function buildBackupWorkbook(params: {
       ['Nama Lengkap', 'NIM', 'Program Studi', 'Jabatan', 'Ketua Shift', 'Keamanan PIN', 'Status', 'Tanggal Daftar (WIB)'],
     );
 
-    const eRows = await db
+    const rawERows = await db
       .select({
         fullName: employees.fullName,
         nim: employees.nim,
         programStudi: employees.programStudi,
         jabatan: employees.jabatan,
         isKetuaShift: employees.isKetuaShift,
+        isTestAccount: employees.isTestAccount,
         hasPin: sql<boolean>`${employees.pinHash} IS NOT NULL`,
         isActive: employees.isActive,
         createdAt: employees.createdAt,
@@ -1828,7 +1830,8 @@ export async function buildBackupWorkbook(params: {
       .orderBy(employees.fullName)
       .limit(EXPORT_MAX_ROWS);
 
-    if (eRows.length >= EXPORT_MAX_ROWS) truncatedSheets.push('Karyawan');
+    if (rawERows.length >= EXPORT_MAX_ROWS) truncatedSheets.push('Karyawan');
+    const eRows = rawERows.filter((r) => !isExcludedTestAccount(r.fullName, r.nim, r.isTestAccount));
 
     let er = 5;
     if (eRows.length === 0) {
@@ -1879,10 +1882,11 @@ export async function buildBackupWorkbook(params: {
       ? and(gte(shifts.clockIn, range.start), lt(shifts.clockIn, range.endExclusive))
       : undefined;
 
-    const sRows = await db
+    const rawSRows = await db
       .select({
         kasir: employees.fullName,
         nim: employees.nim,
+        isTestAccount: employees.isTestAccount,
         clockIn: shifts.clockIn,
         clockOut: shifts.clockOut,
         status: shifts.status,
@@ -1898,7 +1902,8 @@ export async function buildBackupWorkbook(params: {
       .orderBy(desc(shifts.clockIn))
       .limit(EXPORT_MAX_ROWS);
 
-    if (sRows.length >= EXPORT_MAX_ROWS) truncatedSheets.push('Histori Shift');
+    if (rawSRows.length >= EXPORT_MAX_ROWS) truncatedSheets.push('Histori Shift');
+    const sRows = rawSRows.filter((s) => !isExcludedTestAccount(s.kasir, s.nim, s.isTestAccount));
 
     let sr = 5;
     if (sRows.length === 0) {

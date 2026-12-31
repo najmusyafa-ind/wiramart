@@ -34,6 +34,7 @@ import {
   type ReportRange,
 } from '@/lib/finance/report';
 import { finalizeExpiredGraceShifts } from '@/lib/services/shiftShortageService';
+import { isExcludedTestAccountIdentity } from '@/lib/utils/testAccountGuard';
 
 const MAX_SHIFTS_LIMIT = 5_000;
 const MAX_ATTENDANCES_LIMIT = 10_000;
@@ -49,19 +50,12 @@ function chunkArray<T>(items: readonly T[], size = SQL_IN_CHUNK_SIZE): T[][] {
 }
 
 /** Akun admin/testing/dosen yang DILARANG menerima bagi hasil upah mahasiswa */
-export function isExcludedPayrollAccount(name?: string | null, nim?: string | null): boolean {
-  const lname = (name || '').toLowerCase();
-  const lnim = (nim || '').trim();
-  return (
-    lname.includes('testing') ||
-    lname.includes('dede') ||
-    lnim === '02405013' ||
-    lnim === '02405021' ||
-    lnim === '02405015' ||
-    lnim === '02405016' ||
-    lnim === '02405050' ||
-    lnim === '00000000'
-  );
+export function isExcludedPayrollAccount(
+  name?: string | null,
+  nim?: string | null,
+  isTestAccount?: boolean | null,
+): boolean {
+  return isExcludedTestAccountIdentity(name, nim, isTestAccount);
 }
 
 function wibDateOf(d: Date): string {
@@ -217,6 +211,7 @@ export interface PerShiftPayrollReport {
 export async function computePerShiftPayrollReport(
   range: ReportRange,
   period: PeriodKey | null = null,
+  options?: { readOnly?: boolean },
 ): Promise<PerShiftPayrollReport> {
   const financial = await getFinancialReport(range);
 
@@ -250,6 +245,7 @@ export async function computePerShiftPayrollReport(
       nim: employees.nim,
       programStudi: employees.programStudi,
       jabatan: employees.jabatan,
+      isTestAccount: employees.isTestAccount,
     })
     .from(shiftSchedules)
     .innerJoin(
@@ -267,6 +263,7 @@ export async function computePerShiftPayrollReport(
   const scheduleTeams: Record<string, ScheduleTeamMember[]> = {};
 
   for (const sr of scheduleRows) {
+    if (isExcludedPayrollAccount(sr.fullName, sr.nim, sr.isTestAccount)) continue;
     const hari = DAY_ENUM_TO_HARI[sr.dayOfWeek] ?? sr.dayOfWeek;
     const slotH = parseInt(sr.slotStart.split(':')[0] ?? '7', 10);
     const sesi = slotH >= 11 ? 'Siang' : 'Pagi';
@@ -293,7 +290,9 @@ export async function computePerShiftPayrollReport(
     scheduleTeamIdSetByGroup.set(key, new Set(list.map((m) => m.employeeId)));
   }
 
-  await finalizeExpiredGraceShifts();
+  if (!options?.readOnly) {
+    await finalizeExpiredGraceShifts();
+  }
 
   const rawShiftRows = await db
     .select({
@@ -317,6 +316,7 @@ export async function computePerShiftPayrollReport(
       kasirProdi: employees.programStudi,
       kasirJabatan: employees.jabatan,
       kasirIsActive: employees.isActive,
+      kasirIsTestAccount: employees.isTestAccount,
     })
     .from(shifts)
     .innerJoin(employees, eq(shifts.employeeId, employees.id))
@@ -396,6 +396,7 @@ export async function computePerShiftPayrollReport(
       programStudi: string;
       jabatan: string;
       isActive: boolean;
+      isTestAccount: boolean;
       txCount: number;
     }>
   >();
@@ -429,6 +430,7 @@ export async function computePerShiftPayrollReport(
           programStudi: employees.programStudi,
           jabatan: employees.jabatan,
           isActive: employees.isActive,
+          isTestAccount: employees.isTestAccount,
           txCount: sql<number>`COUNT(*)::int`,
         })
         .from(transactions)
@@ -448,6 +450,7 @@ export async function computePerShiftPayrollReport(
           employees.programStudi,
           employees.jabatan,
           employees.isActive,
+          employees.isTestAccount,
         ),
     ]);
 
@@ -476,6 +479,7 @@ export async function computePerShiftPayrollReport(
         programStudi: c.programStudi,
         jabatan: c.jabatan,
         isActive: empId === KETUA_UMKM_CANONICAL_ID ? true : c.isActive,
+        isTestAccount: c.isTestAccount,
         txCount: c.txCount,
       });
       txCashiersByShift.set(c.shiftId, list);
@@ -619,6 +623,7 @@ export async function computePerShiftPayrollReport(
         programStudi: string;
         jabatan: string;
         isActive: boolean;
+        isTestAccount: boolean;
         txCount: number;
       }
     >();
@@ -696,7 +701,7 @@ export async function computePerShiftPayrollReport(
     limit: MAX_ATTENDANCES_LIMIT,
     with: {
       employee: {
-        columns: { id: true, fullName: true, nim: true, programStudi: true, jabatan: true, isActive: true },
+        columns: { id: true, fullName: true, nim: true, programStudi: true, jabatan: true, isActive: true, isTestAccount: true },
       },
       schedule: {
         columns: { slotStart: true, slotEnd: true, dayOfWeek: true },
@@ -820,7 +825,7 @@ export async function computePerShiftPayrollReport(
     const deduped: typeof attRows = [];
     const seenEmp = new Set<string>();
     for (const att of rawList) {
-      if (!isExcludedPayrollAccount(att.employee.fullName, att.employee.nim) && !seenEmp.has(att.employee.id)) {
+      if (!isExcludedPayrollAccount(att.employee.fullName, att.employee.nim, att.employee.isTestAccount) && !seenEmp.has(att.employee.id)) {
         seenEmp.add(att.employee.id);
         deduped.push(att);
       }
@@ -831,7 +836,7 @@ export async function computePerShiftPayrollReport(
     const ownerAttendedOpposite = attendedSessionsByEmpDate.get(`${s.employeeId}__${dt}`)?.has(oppositeSesi) ?? false;
 
     for (const tc of actualTxCashiers) {
-      if (isExcludedPayrollAccount(tc.fullName, tc.nim) || seenEmp.has(tc.employeeId)) continue;
+      if (isExcludedPayrollAccount(tc.fullName, tc.nim, tc.isTestAccount) || seenEmp.has(tc.employeeId)) continue;
       const tcAttendedOpposite = attendedSessionsByEmpDate.get(`${tc.employeeId}__${dt}`)?.has(oppositeSesi) ?? false;
       if (tcAttendedOpposite && seenEmp.size > 0) continue;
       seenEmp.add(tc.employeeId);
@@ -860,6 +865,7 @@ export async function computePerShiftPayrollReport(
           programStudi: tc.programStudi,
           jabatan: tc.jabatan || 'Kasir',
           isActive: tc.isActive,
+          isTestAccount: tc.isTestAccount,
         },
         schedule: {
           slotStart: sesi === 'Siang' ? '11:30' : '07:30',
@@ -871,7 +877,7 @@ export async function computePerShiftPayrollReport(
 
     const hasOtherActualCashier = actualTxCashiers.some((c) => c.employeeId !== s.employeeId);
     const shouldIncludeOwner =
-      !isExcludedPayrollAccount(s.kasirName, s.kasirNim) &&
+      !isExcludedPayrollAccount(s.kasirName, s.kasirNim, s.kasirIsTestAccount) &&
       !seenEmp.has(s.employeeId) &&
       !ownerAttendedOpposite &&
       (ownerTxCount > 0 || !hasOtherActualCashier);
@@ -902,6 +908,7 @@ export async function computePerShiftPayrollReport(
           programStudi: s.kasirProdi,
           jabatan: s.kasirJabatan || 'Kasir',
           isActive: s.kasirIsActive,
+          isTestAccount: s.kasirIsTestAccount,
         },
         schedule: {
           slotStart: sesi === 'Siang' ? '11:30' : '07:30',
@@ -1017,6 +1024,12 @@ export async function computePerShiftPayrollReport(
   let totalShortageDeduction = 0;
 
   for (const s of effectiveShifts) {
+    const attendeesRaw = attByShift.get(s.id) ?? [];
+    const count = attendeesRaw.length;
+    if (count === 0 && isExcludedPayrollAccount(s.kasirName, s.kasirNim, s.kasirIsTestAccount)) {
+      continue;
+    }
+
     const wibDate = wibDateOf(s.clockIn);
     const sesi = sesiByShift.get(s.id) ?? 'Pagi';
     const slotLabel = sesi === 'Siang' ? '11:30-15:00' : '07:30-11:30';
@@ -1043,8 +1056,6 @@ export async function computePerShiftPayrollReport(
     totalShortageDeduction += shortageDeduction;
     const gajiBersih = Math.max(0, poolGaji - shortageDeduction);
 
-    const attendeesRaw = attByShift.get(s.id) ?? [];
-    const count = attendeesRaw.length;
     const dayOfWeek = wibDayOfWeek(wibDate);
     const hariStr = HARI[dayOfWeek] ?? wibDate;
 
@@ -1110,7 +1121,7 @@ export async function computePerShiftPayrollReport(
           ? 'Ketua UMKM / Admin Shift'
           : att.employee.jabatan;
 
-      if (!isExcludedPayrollAccount(att.employee.fullName, att.employee.nim)) {
+      if (!isExcludedPayrollAccount(att.employee.fullName, att.employee.nim, att.employee.isTestAccount)) {
         const existingMember = gAgg.membersMap.get(empId) ?? {
           employeeId: empId,
           fullName: att.employee.fullName,

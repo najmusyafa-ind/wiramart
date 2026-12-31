@@ -1412,8 +1412,14 @@ function SuccessModal({
     if (!printContent) return;
     const w = window.open('', '_blank', 'width=400,height=600');
     if (!w) return;
+    const safeInvoice = String(invoiceNumber ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
     w.document.write(`
-      <html><head><title>Struk ${invoiceNumber}</title>
+      <html><head><title>Struk ${safeInvoice}</title>
       <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: 'Courier New', monospace; font-size: 12px; width: 80mm; padding: 8px; color: #000; }

@@ -24,7 +24,7 @@
 // =============================================================
 
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db/client';
 import { products, transactions, transactionItems, transactionItemBatches, transactionPayments, shifts, stockBatches, suppliers, transactionLogs, discountPolicies, discountBarcodes, employees } from '@/lib/db/schema';
@@ -37,6 +37,13 @@ import {
   planBatchDeductions,
   type SupplierTransitionAlert,
 } from '@/lib/services/supplierPriorityService';
+import {
+  isLocalhostHost,
+  isTestAccountIdentity,
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -288,10 +295,7 @@ export async function POST(req: NextRequest) {
     const host = req.headers.get('host') || '';
     const isLocalhost =
       process.env.NODE_ENV !== 'production' ||
-      host.includes('localhost') ||
-      host.includes('127.0.0.1');
-    const isTestingMode: boolean =
-      isLocalhost || Boolean(payload.name && payload.name.toLowerCase().includes('testing'));
+      isLocalhostHost(host);
 
     // ── Pre-fetch paralel (hemat round-trip jaringan DB): replay + shift sendiri + produk + kebijakan diskon aktif ─
     const uniqueProductIds = [...new Set(items.map((i) => i.productId))];
@@ -345,15 +349,47 @@ export async function POST(req: NextRequest) {
           ),
         ),
       db
-        .select({ id: employees.id })
+        .select({
+          id: employees.id,
+          fullName: employees.fullName,
+          nim: employees.nim,
+          isTestAccount: employees.isTestAccount,
+        })
         .from(employees)
         .where(and(eq(employees.id, employeeId), eq(employees.isActive, true), isNull(employees.deletedAt)))
         .limit(1),
     ]);
 
-    if (activeEmpRows.length === 0) {
+    const activeEmp = activeEmpRows[0];
+    if (!activeEmp) {
       return apiError('Akun kasir tidak aktif atau telah dinonaktifkan.', 403);
     }
+
+    if (
+      shouldBlockTestMutationInProduction({
+        host,
+        fullName: activeEmp.fullName,
+        nim: activeEmp.nim,
+        isTestAccount: activeEmp.isTestAccount,
+      })
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: PRODUCTION_TEST_BLOCK_MESSAGE,
+          code: PRODUCTION_TEST_BLOCK_CODE,
+        },
+        { status: 403 },
+      );
+    }
+
+    const isTestingMode: boolean =
+      isLocalhost ||
+      isTestAccountIdentity({
+        fullName: activeEmp.fullName,
+        nim: activeEmp.nim,
+        isTestAccount: activeEmp.isTestAccount,
+      });
 
     if (replayResult) return replayResult;
 

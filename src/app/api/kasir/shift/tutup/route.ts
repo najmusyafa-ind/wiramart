@@ -29,6 +29,11 @@ import {
   resolveSameSessionShiftContext,
 } from '@/lib/services/shiftShortageService';
 import { resolveActiveDrawerShift } from '@/lib/services/activeShiftService';
+import {
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 
@@ -69,10 +74,28 @@ export async function PATCH(req: NextRequest): Promise<Response> {
 
   const { notes, actualCash, breakdown, earlyCloseReason } = parsed.data;
 
+  const actorEmp = await db.query.employees.findFirst({
+    where: eq(employees.id, employeeId),
+    columns: { fullName: true, nim: true, isTestAccount: true },
+  });
+
+  if (
+    shouldBlockTestMutationInProduction({
+      host: req.headers.get('host'),
+      fullName: actorEmp?.fullName ?? payload.name,
+      nim: actorEmp?.nim ?? payload.nim,
+      isTestAccount: actorEmp?.isTestAccount ?? payload.isTestAccount,
+    })
+  ) {
+    return apiError(PRODUCTION_TEST_BLOCK_MESSAGE, PRODUCTION_TEST_BLOCK_CODE, 403);
+  }
+
   // 3. Cari shift aktif terisolasi sesi & sandbox via resolveActiveDrawerShift (anti cross-session hijack)
   const resolvedDrawer = await resolveActiveDrawerShift({
     employeeId,
-    employeeName: payload.name,
+    employeeName: actorEmp?.fullName ?? payload.name,
+    employeeNim: actorEmp?.nim ?? payload.nim,
+    isTestAccount: actorEmp?.isTestAccount ?? payload.isTestAccount,
     host: req.headers.get('host'),
   });
   const activeShift = resolvedDrawer.activeShift

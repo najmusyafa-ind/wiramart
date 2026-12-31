@@ -23,7 +23,7 @@
 // Rentang waktu = [start, endExclusive) agar tidak ada transaksi yang jatuh di celah.
 // =============================================================
 
-import { and, eq, gte, lt, lte, isNull, sql } from 'drizzle-orm';
+import { and, eq, gte, lt, lte, isNull, notInArray, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '@/lib/db/client';
 import {
@@ -36,6 +36,7 @@ import {
   employees,
 } from '@/lib/db/schema';
 import type { ExpenseCategory } from '@/lib/db/schema';
+import { TEST_ACCOUNT_NAME_KEYWORDS, TEST_ACCOUNT_NIMS } from '@/lib/utils/testAccountGuard';
 
 // ─────────────────────────────────────────────────────────────
 // Rentang periode (WIB)
@@ -678,12 +679,12 @@ export async function getFinancialReport(range: ReportRange): Promise<FinancialR
         eq(shiftCashMovements.category, 'BIAYA_ATK'),
         gte(shiftCashMovements.createdAt, range.start),
         lt(shiftCashMovements.createdAt, range.endExclusive),
-        sql`LOWER(${shiftOwner.fullName}) NOT LIKE '%testing%'`,
-        sql`LOWER(${shiftOwner.fullName}) NOT LIKE '%dede%'`,
-        sql`TRIM(${shiftOwner.nim}) NOT IN ('02405013', '02405021', '02405015', '02405016', '02405050', '00000000')`,
-        sql`LOWER(${movementActor.fullName}) NOT LIKE '%testing%'`,
-        sql`LOWER(${movementActor.fullName}) NOT LIKE '%dede%'`,
-        sql`TRIM(${movementActor.nim}) NOT IN ('02405013', '02405021', '02405015', '02405016', '02405050', '00000000')`,
+        eq(shiftOwner.isTestAccount, false),
+        notInArray(sql`TRIM(${shiftOwner.nim})`, [...TEST_ACCOUNT_NIMS]),
+        ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${shiftOwner.fullName}) NOT LIKE ${`%${kw}%`}`),
+        eq(movementActor.isTestAccount, false),
+        notInArray(sql`TRIM(${movementActor.nim})`, [...TEST_ACCOUNT_NIMS]),
+        ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${movementActor.fullName}) NOT LIKE ${`%${kw}%`}`),
       ),
     )
     .groupBy(WIB_DAY_CASH_MV);

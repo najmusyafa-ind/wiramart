@@ -40,21 +40,21 @@ import {
   type PeriodKey,
 } from '@/lib/finance/report';
 import { EXPORT_MAX_ROWS } from '@/lib/services/exportWorkbookService';
+import { isExcludedTestAccountIdentity } from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const SQL_IN_CHUNK_SIZE = 1_500;
 
-function isExcludedAccount(name: string, nim: string): boolean {
-  const lname = name.toLowerCase();
-  const lnim = nim.toLowerCase();
+function isExcludedAccount(
+  name: string,
+  nim: string,
+  isTestAccount?: boolean | null,
+): boolean {
   return (
-    lname.includes('testing') ||
-    lname.includes('dede') ||
-    lname.includes('ketua umkm') ||
-    lnim === '02405013' ||
-    lnim === '00000000'
+    isExcludedTestAccountIdentity(name, nim, isTestAccount) ||
+    name.toLowerCase().includes('ketua umkm')
   );
 }
 
@@ -169,6 +169,7 @@ export async function GET(req: NextRequest) {
       nim: string;
       jabatan: string;
       isActive: boolean;
+      isTestAccount: boolean;
     }> = [];
 
     for (const idChunk of chunkArray(candidateEmpIds)) {
@@ -179,6 +180,7 @@ export async function GET(req: NextRequest) {
           nim: employees.nim,
           jabatan: employees.jabatan,
           isActive: employees.isActive,
+          isTestAccount: employees.isTestAccount,
         })
         .from(employees)
         .where(and(inArray(employees.id, idChunk), isNull(employees.deletedAt)));
@@ -186,7 +188,7 @@ export async function GET(req: NextRequest) {
     }
 
     const allKasir = allKasirRaw
-      .filter((k) => !isExcludedAccount(k.fullName, k.nim))
+      .filter((k) => !isExcludedAccount(k.fullName, k.nim, k.isTestAccount))
       .sort((a, b) => a.fullName.localeCompare(b.fullName, 'id'));
 
     if (allKasir.length === 0) {

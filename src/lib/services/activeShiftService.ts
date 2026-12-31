@@ -8,6 +8,7 @@
 import { eq, and, isNull, isNotNull, desc, gte, lt, inArray } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { shifts, employees, shiftSchedules, type ShiftSessionType } from '@/lib/db/schema';
+import { isLocalhostHost, isTestAccountIdentity } from '@/lib/utils/testAccountGuard';
 
 export const SHARED_SHIFT_MAX_AGE_MS = 4.5 * 60 * 60 * 1000; // 4 jam 30 menit
 export const STALE_SHIFT_AUTO_CLOSE_MS = 12 * 60 * 60 * 1000; // 12 jam
@@ -389,6 +390,8 @@ export interface ActiveDrawerResolution {
 export interface ResolveActiveDrawerParams {
   employeeId: string;
   employeeName?: string | null;
+  employeeNim?: string | null;
+  isTestAccount?: boolean | null;
   host?: string | null;
   autoCloseStale?: boolean;
 }
@@ -399,15 +402,19 @@ export interface ResolveActiveDrawerParams {
 export function detectTestingMode(params: {
   host?: string | null;
   employeeName?: string | null;
+  employeeNim?: string | null;
+  isTestAccount?: boolean | null;
 }): boolean {
-  const host = params.host ?? '';
   const isLocalhost =
     process.env.NODE_ENV !== 'production' ||
-    host.includes('localhost') ||
-    host.includes('127.0.0.1');
+    isLocalhostHost(params.host);
   return (
     isLocalhost ||
-    Boolean(params.employeeName && params.employeeName.toLowerCase().includes('testing'))
+    isTestAccountIdentity({
+      fullName: params.employeeName,
+      nim: params.employeeNim,
+      isTestAccount: params.isTestAccount,
+    })
   );
 }
 
@@ -421,8 +428,20 @@ export function detectTestingMode(params: {
 export async function resolveActiveDrawerShift(
   params: ResolveActiveDrawerParams,
 ): Promise<ActiveDrawerResolution> {
-  const { employeeId, employeeName, host, autoCloseStale = false } = params;
-  const isTestingMode = detectTestingMode({ host, employeeName });
+  const {
+    employeeId,
+    employeeName,
+    employeeNim,
+    isTestAccount,
+    host,
+    autoCloseStale = false,
+  } = params;
+  const isTestingMode = detectTestingMode({
+    host,
+    employeeName,
+    employeeNim,
+    isTestAccount,
+  });
   const now = new Date();
   const nowMs = now.getTime();
 

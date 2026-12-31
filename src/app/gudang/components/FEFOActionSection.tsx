@@ -327,12 +327,18 @@ export default function FEFOActionSection({ onBadgeUpdate }: FEFOActionSectionPr
     if (!printEl) return;
     const w = window.open('', '_blank', 'width=380,height=480');
     if (!w) return;
+    const safeTitle = String(item.productName ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
 
     w.document.write(`
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Label Diskon - ${item.productName}</title>
+        <title>Label Diskon - ${safeTitle}</title>
         <style>
           @page { size: 58mm auto; margin: 0; }
           * { box-sizing: border-box; margin: 0; padding: 0; }

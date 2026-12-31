@@ -176,6 +176,7 @@ export default function LaporanMutasiStokSection() {
         { header: 'Musnah / Kedaluwarsa', width: 18, align: 'right' as const, fmt: EXCEL_FMT.INT },
         { header: 'Kerugian Musnah (Rp)', width: 21, align: 'right' as const, fmt: EXCEL_FMT.RUPIAH },
         { header: 'Retur ke Pemasok', width: 16, align: 'right' as const, fmt: EXCEL_FMT.INT },
+        { header: 'Penyesuaian (+/-)', width: 16, align: 'right' as const, fmt: EXCEL_FMT.INT },
         { header: 'Stok Akhir', width: 14, align: 'right' as const, fmt: EXCEL_FMT.INT },
       ];
 
@@ -185,7 +186,7 @@ export default function LaporanMutasiStokSection() {
 
       styleBannerBlock(ws, {
         title: 'LAPORAN REKONSILIASI MUTASI STOK GUDANG & KASIR — WIRAMART UNPERBA',
-        subtitle: `Periode: ${startDate} s.d. ${endDate} • Dicetak: ${formatWibDateTime()} WIB • Stok Akhir = Stok Awal + Masuk - Keluar - Musnah - Retur`,
+        subtitle: `Periode: ${startDate} s.d. ${endDate} • Dicetak: ${formatWibDateTime()} WIB • Stok Akhir = Stok Awal + Masuk - Keluar - Musnah - Retur + Penyesuaian`,
         endCol: mutasiCols.length,
         titleRow: 1,
         subtitleRow: 2,
@@ -221,12 +222,13 @@ export default function LaporanMutasiStokSection() {
         const destN = Math.round(toSafeExcelNum(it.qtyDestroyed));
         const lossN = Math.round(toSafeExcelNum(it.lossAmountDestroyed));
         const retN = Math.round(toSafeExcelNum(it.qtyReturned));
+        const adjN = Math.round(toSafeExcelNum(it.qtyAdjustment));
         const finalN = Math.round(toSafeExcelNum(it.finalStock));
 
-        const formulaExpected = initialN + inN - outN - destN - retN;
+        const formulaExpected = initialN + inN - outN - destN - retN + adjN;
         const finalCellVal: number | { formula: string; result: number } =
           formulaExpected === finalN
-            ? { formula: `E${rowNum}+F${rowNum}-H${rowNum}-K${rowNum}-M${rowNum}`, result: finalN }
+            ? { formula: `E${rowNum}+F${rowNum}-H${rowNum}-K${rowNum}-M${rowNum}+N${rowNum}`, result: finalN }
             : finalN;
 
         const rowValues: (string | number | { formula: string; result: number })[] = [
@@ -243,6 +245,7 @@ export default function LaporanMutasiStokSection() {
           destN,
           lossN,
           retN,
+          adjN,
           finalCellVal,
         ];
 
@@ -251,7 +254,7 @@ export default function LaporanMutasiStokSection() {
           const cell = row.getCell(cIdx + 1);
           const meta = mutasiCols[cIdx];
           cell.value = val;
-          cell.font = cIdx === 13 ? EXCEL_FONT.BOLD : EXCEL_FONT.BODY;
+          cell.font = cIdx === 14 ? EXCEL_FONT.BOLD : EXCEL_FONT.BODY;
           cell.border = EXCEL_BORDER.THIN;
           cell.alignment = {
             vertical: 'middle',
@@ -284,7 +287,8 @@ export default function LaporanMutasiStokSection() {
         10: Math.round(toSafeExcelNum(s.totalDestroyedQty)),
         11: Math.round(toSafeExcelNum(s.totalLossAmount)),
         12: Math.round(toSafeExcelNum(s.totalReturnedQty)),
-        13: Math.round(toSafeExcelNum(s.totalFinalStock)),
+        13: Math.round(toSafeExcelNum(s.totalQtyAdjustment)),
+        14: Math.round(toSafeExcelNum(s.totalFinalStock)),
       };
 
       mutasiCols.forEach((col, cIdx) => {
@@ -309,7 +313,9 @@ export default function LaporanMutasiStokSection() {
 
       applySheetLayout(ws, {
         freezeRow: 4,
-        autoFilter: { from: { row: 4, column: 1 }, to: { row: 4, column: mutasiCols.length } },
+        ...(dataEnd >= 5
+          ? { autoFilter: { from: { row: 4, column: 1 }, to: { row: dataEnd, column: mutasiCols.length } } }
+          : {}),
         orientation: 'landscape',
       });
 
@@ -340,6 +346,7 @@ export default function LaporanMutasiStokSection() {
       'Musnah / Kedaluwarsa',
       'Kerugian Musnah (Rp)',
       'Retur ke Pemasok',
+      'Penyesuaian (+/-)',
       'Stok Akhir',
     ];
 
@@ -357,6 +364,7 @@ export default function LaporanMutasiStokSection() {
       it.qtyDestroyed,
       it.lossAmountDestroyed,
       it.qtyReturned,
+      it.qtyAdjustment,
       it.finalStock,
     ]);
 
@@ -581,7 +589,9 @@ export default function LaporanMutasiStokSection() {
               <ArrowUpDown size={15} color="#ea580c" />
             </div>
             <div className="rep-kpi__val">{summary.totalFinalStock} pcs</div>
-            <div className="rep-kpi__sub">Retur ke Pemasok -{summary.totalReturnedQty} pcs</div>
+            <div className="rep-kpi__sub">
+              Retur -{summary.totalReturnedQty} · Penyesuaian {summary.totalQtyAdjustment > 0 ? `+${summary.totalQtyAdjustment}` : summary.totalQtyAdjustment} pcs
+            </div>
           </div>
         </div>
       )}
@@ -641,6 +651,7 @@ export default function LaporanMutasiStokSection() {
                   <th style={{ padding: '10px 10px', textAlign: 'center', color: '#b45309', fontWeight: 700, fontSize: '0.72rem' }}>Diskon Kedaluwarsa</th>
                   <th style={{ padding: '10px 10px', textAlign: 'center', color: '#dc2626', fontWeight: 700, fontSize: '0.72rem' }}>Musnah / Kedaluwarsa</th>
                   <th style={{ padding: '10px 10px', textAlign: 'center', color: '#c2410c', fontWeight: 700, fontSize: '0.72rem' }}>Retur ke Pemasok</th>
+                  <th style={{ padding: '10px 10px', textAlign: 'center', color: '#475569', fontWeight: 700, fontSize: '0.72rem' }}>Penyesuaian</th>
                   <th style={{ padding: '10px 12px', textAlign: 'center', fontWeight: 800, color: '#166534', background: '#f0fdf4', fontSize: '0.72rem' }}>
                     Stok Akhir
                   </th>
@@ -694,6 +705,9 @@ export default function LaporanMutasiStokSection() {
                       <td style={{ padding: '10px 10px', textAlign: 'center', color: row.qtyReturned > 0 ? '#ea580c' : '#94a3b8' }}>
                         {row.qtyReturned > 0 ? `-${row.qtyReturned}` : '0'}
                       </td>
+                      <td style={{ padding: '10px 10px', textAlign: 'center', fontWeight: row.qtyAdjustment !== 0 ? 700 : 400, color: row.qtyAdjustment > 0 ? '#0f766e' : row.qtyAdjustment < 0 ? '#b91c1c' : '#94a3b8' }}>
+                        {row.qtyAdjustment > 0 ? `+${row.qtyAdjustment}` : row.qtyAdjustment < 0 ? `${row.qtyAdjustment}` : '0'}
+                      </td>
                       <td style={{ padding: '10px 12px', textAlign: 'center', fontWeight: 900, background: '#f0fdf4', color: '#15803d' }}>
                         {row.finalStock} {row.unit}
                       </td>
@@ -723,6 +737,9 @@ export default function LaporanMutasiStokSection() {
                     </td>
                     <td style={{ padding: '11px 10px', textAlign: 'center', color: '#c2410c' }}>
                       -{summary.totalReturnedQty}
+                    </td>
+                    <td style={{ padding: '11px 10px', textAlign: 'center', color: summary.totalQtyAdjustment > 0 ? '#0f766e' : summary.totalQtyAdjustment < 0 ? '#b91c1c' : '#475569' }}>
+                      {summary.totalQtyAdjustment > 0 ? `+${summary.totalQtyAdjustment}` : summary.totalQtyAdjustment}
                     </td>
                     <td style={{ padding: '11px 12px', textAlign: 'center', background: '#f0fdf4', color: '#166534' }}>
                       {summary.totalFinalStock}
@@ -770,6 +787,11 @@ export default function LaporanMutasiStokSection() {
                     </div>
                   </div>
                 </div>
+                {row.qtyAdjustment !== 0 && (
+                  <div style={{ marginTop: 6, fontSize: '0.72rem', color: row.qtyAdjustment > 0 ? '#0f766e' : '#b91c1c', fontWeight: 600 }}>
+                    Penyesuaian stok: {row.qtyAdjustment > 0 ? `+${row.qtyAdjustment}` : row.qtyAdjustment} {row.unit}
+                  </div>
+                )}
               </div>
             ))}
           </div>

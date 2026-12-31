@@ -15,13 +15,22 @@
 
 import { z } from 'zod';
 import { NextRequest } from 'next/server';
-import { eq, and, desc, isNull, sql } from 'drizzle-orm';
+import { eq, and, desc, isNull, notInArray, sql } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { shifts, employees, SHIFT_SESSION_TYPES } from '@/lib/db/schema';
 import { verifyJwt } from '@/lib/utils/auth';
 import { apiOk, apiError } from '@/lib/utils/helpers';
 import { isCrossSessionPersistedShift, suggestOpeningSessionType } from '@/lib/services/activeShiftService';
 import { evaluateOpeningSerahTerima } from '@/lib/services/shiftGuardService';
+import {
+  isLocalhostHost,
+  isTestAccountIdentity,
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+  TEST_ACCOUNT_NAME_KEYWORDS,
+  TEST_ACCOUNT_NIMS,
+} from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -93,12 +102,40 @@ export async function PATCH(req: NextRequest): Promise<Response> {
   const { modalAwal, sessionType: requestedSessionType, breakdown } = parsed.data;
 
   const host = req.headers.get('host') || '';
+  const actorEmp = await db.query.employees.findFirst({
+    where: and(
+      eq(employees.id, employeeId),
+      eq(employees.isActive, true),
+      isNull(employees.deletedAt),
+    ),
+    columns: { id: true, fullName: true, nim: true, isTestAccount: true },
+  });
+
+  if (!actorEmp) {
+    return apiError('Akun kasir tidak aktif atau tidak ditemukan.', 'FORBIDDEN', 403);
+  }
+
+  if (
+    shouldBlockTestMutationInProduction({
+      host,
+      fullName: actorEmp.fullName,
+      nim: actorEmp.nim,
+      isTestAccount: actorEmp.isTestAccount,
+    })
+  ) {
+    return apiError(PRODUCTION_TEST_BLOCK_MESSAGE, PRODUCTION_TEST_BLOCK_CODE, 403);
+  }
+
   const isLocalhost =
     process.env.NODE_ENV !== 'production' ||
-    host.includes('localhost') ||
-    host.includes('127.0.0.1');
+    isLocalhostHost(host);
   const isTestingMode: boolean =
-    isLocalhost || Boolean(payload.name && payload.name.toLowerCase().includes('testing'));
+    isLocalhost ||
+    isTestAccountIdentity({
+      fullName: actorEmp.fullName,
+      nim: actorEmp.nim,
+      isTestAccount: actorEmp.isTestAccount,
+    });
 
   // 3. Hitung konteks serah terima & session_type (read-only) sebelum mengunci transaksi buka shift
   const FOUR_AND_HALF_HOURS = 4.5 * 60 * 60 * 1000;
@@ -116,9 +153,9 @@ export async function PATCH(req: NextRequest): Promise<Response> {
     .where(
       and(
         eq(shifts.status, 'CLOSED'),
-        sql`LOWER(${employees.fullName}) NOT LIKE '%testing%'`,
-        sql`LOWER(${employees.fullName}) NOT LIKE '%dede%'`,
-        sql`${employees.nim} NOT IN ('02405013')`
+        eq(employees.isTestAccount, false),
+        notInArray(sql`TRIM(${employees.nim})`, [...TEST_ACCOUNT_NIMS]),
+        ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${employees.fullName}) NOT LIKE ${`%${kw}%`}`),
       )
     )
     .orderBy(desc(shifts.clockOut))

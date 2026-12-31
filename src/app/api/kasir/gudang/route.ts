@@ -6,7 +6,7 @@
 // =============================================================
 
 import { z } from 'zod';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { db } from '@/lib/db/client';
 import { employees, admins } from '@/lib/db/schema';
@@ -21,6 +21,11 @@ import {
   getWarehouseActivityLogs,
 } from '@/lib/services/warehouseService';
 import { AppError, getTodayWib } from '@/lib/utils/helpers';
+import {
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 
@@ -188,10 +193,27 @@ export async function POST(req: NextRequest) {
         eq(employees.isActive, true),
         isNull(employees.deletedAt),
       ),
-      columns: { id: true },
+      columns: { id: true, fullName: true, nim: true, isTestAccount: true },
     });
     if (!employee) {
       return apiError('Data petugas gudang tidak aktif atau tidak ditemukan', 403);
+    }
+    if (
+      shouldBlockTestMutationInProduction({
+        host: req.headers.get('host'),
+        fullName: employee.fullName,
+        nim: employee.nim,
+        isTestAccount: employee.isTestAccount,
+      })
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: PRODUCTION_TEST_BLOCK_MESSAGE,
+          code: PRODUCTION_TEST_BLOCK_CODE,
+        },
+        { status: 403 },
+      );
     }
   }
 

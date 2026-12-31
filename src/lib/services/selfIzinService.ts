@@ -17,6 +17,11 @@ import {
 } from '@/lib/utils/helpers';
 import { selfIzinLimiter } from '@/lib/utils/rate-limit';
 import { getWibDateStr, getWibMinutes } from '@/lib/services/activeShiftService';
+import {
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
 
 export const SELF_IZIN_CATEGORIES = ['SAKIT', 'KULIAH', 'ACARA', 'LAINNYA'] as const;
 export type SelfIzinCategory = (typeof SELF_IZIN_CATEGORIES)[number];
@@ -118,6 +123,7 @@ export type SelfIzinResult = {
 export async function submitSelfIzin(params: {
   rawBody: unknown;
   clientIp: string;
+  host?: string | null;
 }): Promise<SelfIzinResult> {
   const parsed = SelfIzinInputSchema.safeParse(params.rawBody);
   if (!parsed.success) {
@@ -153,6 +159,28 @@ export async function submitSelfIzin(params: {
       `Terlalu banyak percobaan pengajuan izin. Coba lagi dalam ±${menitLagi} menit.`,
       429,
     );
+  }
+
+  // 1b. Blokir akun testing/pengembang di server produksi live sebelum menyentuh jadwal/PIN
+  const identityRow = await db.query.employees.findFirst({
+    where: and(
+      eq(employees.id, employeeId),
+      eq(employees.isActive, true),
+      isNull(employees.deletedAt),
+    ),
+    columns: { fullName: true, nim: true, isTestAccount: true },
+  });
+
+  if (
+    identityRow &&
+    shouldBlockTestMutationInProduction({
+      host: params.host,
+      fullName: identityRow.fullName,
+      nim: identityRow.nim,
+      isTestAccount: identityRow.isTestAccount,
+    })
+  ) {
+    throw new AppError(PRODUCTION_TEST_BLOCK_CODE, PRODUCTION_TEST_BLOCK_MESSAGE, 403);
   }
 
   // 2. Batas waktu harian 23:30 WIB (sebelum menyentuh PIN/lockout)

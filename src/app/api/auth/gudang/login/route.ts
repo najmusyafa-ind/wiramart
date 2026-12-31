@@ -10,6 +10,7 @@ import { eq, and, isNull } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { employees } from '@/lib/db/schema';
 import { signAccessToken, signRefreshToken, apiOk, apiError } from '@/lib/utils/auth';
+import { isTestAccountIdentity } from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 
@@ -116,6 +117,12 @@ export async function POST(req: NextRequest) {
     sub: employee.id,
     role: 'employee',
     name: employee.fullName,
+    nim: employee.nim,
+    isTestAccount: isTestAccountIdentity({
+      fullName: employee.fullName,
+      nim: employee.nim,
+      isTestAccount: employee.isTestAccount,
+    }),
   });
   const refreshToken = await signRefreshToken(employee.id, 'employee');
 

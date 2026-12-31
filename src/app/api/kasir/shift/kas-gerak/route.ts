@@ -32,6 +32,11 @@ import {
   KAS_GERAK_DUPLICATE_WINDOW_MS,
   type DuplicateKasGerakMatch,
 } from '@/lib/services/shiftGuardService';
+import {
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,7 +63,7 @@ const kasGerakSchema = z.object({
 type KasGerakContextResult =
   | {
       ok: true;
-      employee: { id: string; fullName: string };
+      employee: { id: string; fullName: string; nim: string; isTestAccount: boolean };
       shiftId: string;
       shiftOwnerId: string;
       isPeerShared: boolean;
@@ -82,7 +87,7 @@ async function resolveKasGerakContext(req: NextRequest): Promise<KasGerakContext
       eq(employees.isActive, true),
       isNull(employees.deletedAt),
     ),
-    columns: { id: true, fullName: true },
+    columns: { id: true, fullName: true, nim: true, isTestAccount: true },
   });
 
   if (!employee) {
@@ -95,6 +100,8 @@ async function resolveKasGerakContext(req: NextRequest): Promise<KasGerakContext
   const resolution = await resolveActiveDrawerShift({
     employeeId: employee.id,
     employeeName: employee.fullName,
+    employeeNim: employee.nim,
+    isTestAccount: employee.isTestAccount,
     host: req.headers.get('host'),
   });
 
@@ -189,6 +196,17 @@ export async function GET(req: NextRequest): Promise<Response> {
 export async function POST(req: NextRequest): Promise<Response> {
   const ctx = await resolveKasGerakContext(req);
   if (!ctx.ok) return ctx.response;
+
+  if (
+    shouldBlockTestMutationInProduction({
+      host: req.headers.get('host'),
+      fullName: ctx.employee.fullName,
+      nim: ctx.employee.nim,
+      isTestAccount: ctx.employee.isTestAccount,
+    })
+  ) {
+    return apiError(PRODUCTION_TEST_BLOCK_MESSAGE, PRODUCTION_TEST_BLOCK_CODE, 403);
+  }
 
   // IDOR Guard pada mode jeda koreksi 5 menit: hanya pemilik atau anggota shift terkait
   if (ctx.isGraceMode && ctx.employee.id !== ctx.shiftOwnerId) {

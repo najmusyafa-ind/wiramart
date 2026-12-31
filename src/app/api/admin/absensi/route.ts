@@ -20,6 +20,7 @@ import {
   getLateDisciplineFactor,
   computeAttendanceDisciplineScore,
 } from '@/lib/finance/report';
+import { isExcludedTestAccountIdentity } from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 
@@ -46,19 +47,12 @@ class AttendanceBatchError extends Error {
 }
 
 /** Akun testing/dosen/admin yang tidak dimasukkan dalam rekap performa mahasiswa */
-function isExcludedAccount(name?: string | null, nim?: string | null): boolean {
-  const lname = (name || '').toLowerCase();
-  const lnim = (nim || '').trim();
-  return (
-    lname.includes('testing') ||
-    lname.includes('dede') ||
-    lnim === '02405013' ||
-    lnim === '02405021' ||
-    lnim === '02405015' ||
-    lnim === '02405016' ||
-    lnim === '02405050' ||
-    lnim === '00000000'
-  );
+function isExcludedAccount(
+  name?: string | null,
+  nim?: string | null,
+  isTestAccount?: boolean | null,
+): boolean {
+  return isExcludedTestAccountIdentity(name, nim, isTestAccount);
 }
 
 // ── GET: Rekap absensi ─────────────────────────────────────────
@@ -204,6 +198,7 @@ export async function GET(req: NextRequest): Promise<Response> {
           programStudi: true,
           jabatan: true,
           isActive: true,
+          isTestAccount: true,
           deletedAt: true,
         },
       },
@@ -250,7 +245,7 @@ export async function GET(req: NextRequest): Promise<Response> {
 
   for (const r of records) {
     const emp = r.employee;
-    if (!emp || emp.deletedAt || isExcludedAccount(emp.fullName, emp.nim)) continue;
+    if (!emp || emp.deletedAt || isExcludedAccount(emp.fullName, emp.nim, emp.isTestAccount)) continue;
 
     visibleRecords.push(r);
 

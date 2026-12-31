@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   Download,
   FileSpreadsheet,
@@ -24,6 +25,9 @@ type ExportPeriodPreset =
   | 'daily'
   | 'weekly'
   | 'monthly'
+  | 'semi_annual'
+  | 'august'
+  | 'september'
   | 'october'
   | 'november'
   | 'oct_nov'
@@ -52,9 +56,12 @@ const EXPORT_MAX_ROWS_LABEL = '10.000';
 
 const PERIOD_PRESETS: readonly PresetOption[] = [
   { key: 'monthly', label: 'Bulan Ini', hint: 'Awal bulan s/d hari ini' },
+  { key: 'august', label: 'Agustus', hint: '01 Agu – 31 Agu' },
+  { key: 'september', label: 'September', hint: '01 Sep – 30 Sep' },
   { key: 'october', label: 'Oktober', hint: '01 Okt – 31 Okt', highlight: true },
   { key: 'november', label: 'November', hint: '01 Nov – 30 Nov', highlight: true },
   { key: 'oct_nov', label: 'Oktober + November', hint: '01 Okt – 30 Nov', highlight: true },
+  { key: 'semi_annual', label: 'Semester', hint: 'Semester berjalan (6 bulan)' },
   { key: 'all', label: 'Keseluruhan', hint: 'Seluruh riwayat tercatat', highlight: true },
   { key: 'weekly', label: 'Minggu Ini', hint: '7 hari terakhir' },
   { key: 'daily', label: 'Hari Ini', hint: 'Tanggal WIB hari ini' },
@@ -430,12 +437,50 @@ function ExportCard({
   );
 }
 
+const VALID_EXPORT_TYPES: readonly ExportType[] = [
+  'sales_report',
+  'payroll_slips',
+  'full',
+  'transactions',
+  'products',
+  'employees',
+];
+const VALID_EXPORT_PRESETS: readonly ExportPeriodPreset[] = PERIOD_PRESETS.map((p) => p.key);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidCalendarDate(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  if (!y || !m || !d) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === value;
+}
+
 // ─── Main Page ────────────────────────────────────────────────
-export default function ExportPage() {
-  const [selectedType, setSelectedType] = useState<ExportType>('sales_report');
-  const [selectedPreset, setSelectedPreset] = useState<ExportPeriodPreset | null>('monthly');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+function ExportPageContent() {
+  const searchParams = useSearchParams();
+  const initialTypeParam = searchParams.get('type');
+  const initialFromParam = searchParams.get('dateFrom')?.trim() ?? '';
+  const initialToParam = searchParams.get('dateTo')?.trim() ?? '';
+  const initialPeriodParam = searchParams.get('period');
+
+  const safeInitialType: ExportType =
+    initialTypeParam && (VALID_EXPORT_TYPES as readonly string[]).includes(initialTypeParam)
+      ? (initialTypeParam as ExportType)
+      : 'sales_report';
+  const safeInitialFrom = isValidCalendarDate(initialFromParam) ? initialFromParam : '';
+  const safeInitialTo = isValidCalendarDate(initialToParam) ? initialToParam : '';
+  const safeInitialPreset: ExportPeriodPreset | null =
+    safeInitialFrom || safeInitialTo
+      ? null
+      : initialPeriodParam && (VALID_EXPORT_PRESETS as readonly string[]).includes(initialPeriodParam)
+        ? (initialPeriodParam as ExportPeriodPreset)
+        : 'monthly';
+
+  const [selectedType, setSelectedType] = useState<ExportType>(safeInitialType);
+  const [selectedPreset, setSelectedPreset] = useState<ExportPeriodPreset | null>(safeInitialPreset);
+  const [dateFrom, setDateFrom] = useState(safeInitialFrom);
+  const [dateTo, setDateTo] = useState(safeInitialTo);
   const [loading, setLoading] = useState(false);
   const [loadingHarian, setLoadingHarian] = useState(false);
   const [lastExport, setLastExport] = useState<{
@@ -844,7 +889,7 @@ export default function ExportPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px 24px' }}>
           <div>
             <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 4 }}>
-              Laporan Penjualan &amp; Keuangan (7 Sheet)
+              Laporan Penjualan &amp; Keuangan (9 Sheet)
             </div>
             <ul style={{ margin: 0, paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 3 }}>
               <li>Ringkasan hasil omzet, HPP, laba bersih &amp; bagi hasil 50-50</li>
@@ -865,5 +910,19 @@ export default function ExportPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function ExportPage() {
+  return (
+    <Suspense
+      fallback={
+        <div style={{ padding: 'var(--space-6)', color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>
+          Memuat halaman Export Excel...
+        </div>
+      }
+    >
+      <ExportPageContent />
+    </Suspense>
   );
 }

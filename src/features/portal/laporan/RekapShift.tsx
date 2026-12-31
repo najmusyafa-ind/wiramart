@@ -1217,29 +1217,74 @@ export default function RekapShift({
         for (const sess of g.sessions) allowedShiftIds.add(sess.shiftId);
       }
 
+      const trimmedQuery = searchQuery.trim();
+      const isSubsetFiltered =
+        filterSesi !== 'Semua' ||
+        trimmedQuery.length > 0 ||
+        filteredGroups.length < allGroups.length;
+
+      const filterTags: string[] = [];
+      if (filterSesi !== 'Semua') filterTags.push(`Sesi ${filterSesi}`);
+      if (trimmedQuery) filterTags.push(`Cari "${trimmedQuery}"`);
+
+      const subTxCount = Math.round(
+        filteredGroups.reduce((acc, g) => acc + toSafeExcelNum(g.totalTx), 0),
+      );
+      const subOmzet = Math.round(
+        filteredGroups.reduce((acc, g) => acc + toSafeExcelNum(g.totalOmzet), 0),
+      );
+      const subLabaKotor = Math.round(
+        filteredGroups.reduce((acc, g) => acc + toSafeExcelNum(g.totalLabaKotor), 0),
+      );
+      const subShortage = Math.round(
+        filteredGroups.reduce((acc, g) => acc + toSafeExcelNum(g.totalShortageDeduction), 0),
+      );
+      const subDistributed = Math.round(
+        filteredGroups.reduce((acc, g) => acc + toSafeExcelNum(g.upahBersih), 0),
+      );
+      const subPoolGaji = subDistributed + subShortage;
+      const subLabaOperasionalBersih = Math.max(0, subLabaKotor);
+      const subLabaBersihToko = Math.max(0, subLabaKotor - subPoolGaji) + subShortage;
+
       const payload: PayrollWorkbookInput = {
         range: {
           startDate: data.range.startDate,
           endDate: data.range.endDate,
-          label: data.range.label,
+          label: isSubsetFiltered
+            ? `${data.range.label} [Subset Terfilter: ${filterTags.join(' · ') || 'Sebagian'} — ${filteredGroups.length}/${allGroups.length} Kelompok Shift]`
+            : data.range.label,
         },
-        grandTotal: {
-          txCount: Math.round(toSafeExcelNum(gt.txCount)),
-          omzet: Math.round(toSafeExcelNum(gt.omzet)),
-          labaKotor: gtLabaKotor,
-          biayaOperasional: gtBiayaOp,
-          biayaAtkToko: Math.round(toSafeExcelNum(gt.biayaAtkToko ?? 0)),
-          labaOperasionalBersih: Math.round(
-            toSafeExcelNum(gt.labaOperasionalBersih ?? Math.max(0, gtLabaKotor - gtBiayaOp)),
-          ),
-          poolGaji: gtPoolGaji,
-          labaBersihToko: Math.round(toSafeExcelNum(gt.labaBersihToko ?? gtPoolGaji)),
-          totalShortageDeduction: gtShortage,
-          totalDistributed: gtDistributed,
-          sisaPool: Math.round(
-            toSafeExcelNum(gt.sisaPool ?? Math.max(0, gtPoolGaji - gtShortage - gtDistributed)),
-          ),
-        },
+        grandTotal: isSubsetFiltered
+          ? {
+              txCount: subTxCount,
+              omzet: subOmzet,
+              labaKotor: subLabaKotor,
+              biayaOperasional: 0,
+              biayaAtkToko: 0,
+              labaOperasionalBersih: subLabaOperasionalBersih,
+              poolGaji: subPoolGaji,
+              labaBersihToko: subLabaBersihToko,
+              totalShortageDeduction: subShortage,
+              totalDistributed: subDistributed,
+              sisaPool: 0,
+            }
+          : {
+              txCount: Math.round(toSafeExcelNum(gt.txCount)),
+              omzet: Math.round(toSafeExcelNum(gt.omzet)),
+              labaKotor: gtLabaKotor,
+              biayaOperasional: gtBiayaOp,
+              biayaAtkToko: Math.round(toSafeExcelNum(gt.biayaAtkToko ?? 0)),
+              labaOperasionalBersih: Math.round(
+                toSafeExcelNum(gt.labaOperasionalBersih ?? Math.max(0, gtLabaKotor - gtBiayaOp)),
+              ),
+              poolGaji: gtPoolGaji,
+              labaBersihToko: Math.round(toSafeExcelNum(gt.labaBersihToko ?? gtPoolGaji)),
+              totalShortageDeduction: gtShortage,
+              totalDistributed: gtDistributed,
+              sisaPool: Math.round(
+                toSafeExcelNum(gt.sisaPool ?? Math.max(0, gtPoolGaji - gtShortage - gtDistributed)),
+              ),
+            },
         groups: filteredGroups.map((g) => ({
           groupKey: g.groupKey,
           hari: g.hari,

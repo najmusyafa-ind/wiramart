@@ -6,7 +6,7 @@
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { eq, and, isNull, or, ilike, gt, lt, asc, desc, sql, inArray } from 'drizzle-orm';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db/client';
 import {
   products,
@@ -21,6 +21,11 @@ import {
 } from '@/lib/db/schema';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { getTodayWib, getOffsetDateWib } from '@/lib/utils/helpers';
+import {
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
 
 export const runtime = 'nodejs';
 
@@ -62,7 +67,7 @@ async function getActiveEmployee(employeeId: string) {
       eq(employees.isActive, true),
       isNull(employees.deletedAt),
     ),
-    columns: { id: true, fullName: true, nim: true },
+    columns: { id: true, fullName: true, nim: true, isTestAccount: true },
   });
 }
 
@@ -148,6 +153,24 @@ export async function POST(req: NextRequest) {
   const emp = await getActiveEmployee(payload.sub);
   if (!emp) {
     return apiError('Akun karyawan tidak ditemukan atau telah dinonaktifkan', 403);
+  }
+
+  if (
+    shouldBlockTestMutationInProduction({
+      host: req.headers.get('host'),
+      fullName: emp.fullName,
+      nim: emp.nim,
+      isTestAccount: emp.isTestAccount,
+    })
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: PRODUCTION_TEST_BLOCK_MESSAGE,
+        code: PRODUCTION_TEST_BLOCK_CODE,
+      },
+      { status: 403 },
+    );
   }
 
   let body: unknown;

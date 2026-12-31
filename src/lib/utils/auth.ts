@@ -62,6 +62,8 @@ export type EmployeeTokenPayload = {
   role: 'employee';
   shiftId?: string;
   name: string;
+  nim?: string;
+  isTestAccount?: boolean;
   iat?: number;   // JWT Issued-At (Unix seconds) untuk binding idle timeout ke sesi aktif
 };
 
