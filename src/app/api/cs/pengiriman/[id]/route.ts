@@ -10,6 +10,7 @@
 import { type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { verifyJwt } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import { apiOk, apiError, AppError } from '@/lib/utils/helpers';
 import {
   berangkatDelivery,
@@ -41,6 +42,9 @@ export async function POST(
     if (!session || (session.role !== 'employee' && session.role !== 'admin')) {
       return apiError('Akses ditolak. Silakan login sebagai kasir/staf.', 'UNAUTHORIZED', 401);
     }
+
+    const testBlock = await guardProductionTestEmployee(req, session);
+    if (testBlock) return testBlock;
 
     const { id } = await params;
     const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

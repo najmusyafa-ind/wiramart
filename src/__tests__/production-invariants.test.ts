@@ -63,6 +63,8 @@ import {
   planBatchDeductions,
   sortBatchesWithSupplierPriority,
 } from '@/lib/services/supplierPriorityService';
+import { StockMutationReportService } from '@/lib/services/stockMutationReportService';
+import { TEST_ACCOUNT_NIMS } from '@/lib/utils/testAccountGuard';
 
 const dbUrl = process.env.DATABASE_URL || '';
 if (!dbUrl) {
@@ -971,5 +973,60 @@ describe('3. Public Schema v4.5, RLS Security, Index & Delivery Buckets (Read-On
     assert.equal(resolveSeasonalVisualMode('/kasir/pos'), 'subtle');
     assert.equal(resolveSeasonalVisualMode('/gudang'), 'subtle');
     assert.equal(resolveSeasonalVisualMode('/manager/laporan'), 'subtle');
+  });
+
+  it('Invariant #24: Isolasi akun uji (is_test_account SSOT) & keseimbangan persamaan mutasi stok Des 2026', async () => {
+    // 1. Kolom public.employees.is_test_account wajib ada di skema produksi
+    const colCheck = await db.execute<{ column_name: string }>(sql`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'employees'
+        AND column_name = 'is_test_account'
+    `);
+    assert.equal(colCheck.length, 1, 'Kolom public.employees.is_test_account wajib ada');
+
+    // 2. Tidak boleh ada karyawan aktif non-test (is_test_account = false) yang memiliki NIM di TEST_ACCOUNT_NIMS
+    const nimListSql = sql.join(
+      TEST_ACCOUNT_NIMS.map((nim) => sql`${nim}`),
+      sql`, `,
+    );
+    const unflaggedTestAccounts = await db.execute<{ id: string; nim: string; full_name: string }>(sql`
+      SELECT id, nim, full_name
+      FROM public.employees
+      WHERE is_active = true
+        AND deleted_at IS NULL
+        AND is_test_account = false
+        AND TRIM(nim) IN (${nimListSql})
+    `);
+    assert.equal(
+      unflaggedTestAccounts.length,
+      0,
+      `Karyawan aktif dengan NIM uji belum bertanda is_test_account=true: ${JSON.stringify(unflaggedTestAccounts)}`,
+    );
+
+    // 3. Keseimbangan persamaan mutasi stok Des 2026: initial + in + adj - out - destroyed - returned === final (100% item)
+    const report = await StockMutationReportService.getReport({
+      startDate: '2026-12-01',
+      endDate: '2026-12-31',
+    });
+    assert.ok(report.items.length > 0, 'Laporan mutasi stok 2026-12 harus memuat item produk');
+
+    const brokenItems = report.items.filter(
+      (item) =>
+        item.initialStock +
+          item.qtyIn +
+          item.qtyAdjustment -
+          item.qtyOut -
+          item.qtyDestroyed -
+          item.qtyReturned !==
+        item.finalStock,
+    );
+    const eqBroken = brokenItems.length;
+    assert.equal(
+      eqBroken,
+      0,
+      `Persamaan mutasi stok tidak seimbang pada ${eqBroken} item: ${JSON.stringify(brokenItems.slice(0, 5))}`,
+    );
   });
 });

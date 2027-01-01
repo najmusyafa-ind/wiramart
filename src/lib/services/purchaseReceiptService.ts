@@ -53,6 +53,8 @@ export type AuthorizedNotaActor = {
   displayName: string;
   adminId: string | null;
   employeeId: string | null;
+  employeeNim?: string | null;
+  employeeIsTestAccount?: boolean | null;
 };
 
 // ── Zod Schemas ───────────────────────────────────────────────
@@ -152,14 +154,14 @@ async function resolveAdminFromCookie(req: NextRequest): Promise<{
 async function resolveEmployeeFromCookie(
   req: NextRequest,
   cookieName: 'sk_gudang' | 'sk_kasir',
-): Promise<{ id: string; fullName: string; nim: string } | null> {
+): Promise<{ id: string; fullName: string; nim: string; isTestAccount: boolean } | null> {
   const token = req.cookies.get(cookieName)?.value;
   if (!token) return null;
   const payload = await verifyToken(token);
   if (!payload || payload.role !== 'employee') return null;
   const emp = await db.query.employees.findFirst({
     where: and(eq(employees.id, payload.sub), eq(employees.isActive, true), isNull(employees.deletedAt)),
-    columns: { id: true, fullName: true, nim: true },
+    columns: { id: true, fullName: true, nim: true, isTestAccount: true },
   });
   return emp ?? null;
 }
@@ -176,6 +178,8 @@ export async function resolveNotaActor(req: NextRequest): Promise<AuthorizedNota
         displayName: gudangEmp.fullName,
         adminId: null,
         employeeId: gudangEmp.id,
+        employeeNim: gudangEmp.nim,
+        employeeIsTestAccount: gudangEmp.isTestAccount,
       };
     }
     const admin = await resolveAdminFromCookie(req);
@@ -196,6 +200,8 @@ export async function resolveNotaActor(req: NextRequest): Promise<AuthorizedNota
         displayName: kasirEmp.fullName,
         adminId: null,
         employeeId: kasirEmp.id,
+        employeeNim: kasirEmp.nim,
+        employeeIsTestAccount: kasirEmp.isTestAccount,
       };
     }
     throw new AppError('UNAUTHORIZED', 'Sesi Gudang tidak ditemukan. Silakan login kembali.', 401);
@@ -251,6 +257,8 @@ export async function resolveNotaActor(req: NextRequest): Promise<AuthorizedNota
       displayName: gudangEmp.fullName,
       adminId: null,
       employeeId: gudangEmp.id,
+      employeeNim: gudangEmp.nim,
+      employeeIsTestAccount: gudangEmp.isTestAccount,
     };
   }
 

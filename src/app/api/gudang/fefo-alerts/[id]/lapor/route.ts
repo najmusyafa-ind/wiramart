@@ -6,6 +6,7 @@
 
 import { NextRequest } from 'next/server';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import { submitConditionReport } from '@/lib/services/fefoAlertService';
 import { conditionReportLimiter } from '@/lib/utils/rate-limit';
 import { AppError } from '@/lib/utils/helpers';
@@ -20,6 +21,9 @@ export async function POST(req: NextRequest, context: Context) {
   if (!payload || (payload.role !== 'employee' && payload.role !== 'admin')) {
     return apiError('Akses ditolak: pelaporan kondisi hanya untuk petugas gudang atau pengelola.', 403);
   }
+
+  const testBlock = await guardProductionTestEmployee(req, payload);
+  if (testBlock) return testBlock;
 
   // Rate Limiter: Maksimal 50 laporan per 24 jam per aktor
   const rateLimit = conditionReportLimiter.check(payload.sub, true);

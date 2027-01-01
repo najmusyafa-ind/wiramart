@@ -1,8 +1,19 @@
 # AGENTS.md — Wiramart Smartkasir Perwira
 
 > **Baca ini sebelum menyentuh satu baris pun.**
-> Proyek ini sudah **berjalan di produksi** dengan data nyata (684+ transaksi, kasir mahasiswa aktif).
+> Proyek ini sudah **berjalan di produksi** dengan data nyata (824+ transaksi/bulan, 36 tabel `public` + RLS, kasir mahasiswa aktif).
 > Kesalahan kecil = data uang rusak = kepercayaan UKM hilang.
+>
+> **Wajib Baca Konstitusi Obsidian Vault:** Sebelum mengubah logika bisnis, RBAC, UI, atau rilis, baca `../Wiramart-Vault/00 - Peta Utama Wiramart.md`, `../Wiramart-Vault/00 - Konsep dan Peraturan/Peraturan 08 - Isolasi Akun Uji, Pencarian Cepat 3 Portal, dan Gate Rilis.md`, dan `../Wiramart-Vault/05 - Operasional & QA/Panduan Stress Test 4 Role.md`.
+
+## 0a. Gerbang Rilis 4 Lapis & Larangan Keras Auto-Push (Wajib Dipatuhi)
+
+**DILARANG KERAS menjalankan `git push` otomatis** setelah selesai mengedit kode. Setiap perubahan hanya boleh di-push setelah seluruh 4 lapis berikut lulus dengan bukti nyata DAN user memberi izin push secara eksplisit:
+
+1. **Lapis 1 (Engineering & Invariants):** `npm run test` (`production-invariants.test.ts`), unit test modul fitur (`npx tsx --test src/__tests__/*.test.ts`), `npx tsc --noEmit`, `npx eslint --max-warnings=0` pada file tersentuh, dan `npm run build`.
+2. **Lapis 2 (Staging TCL & Stress Test):** `npm run test:staging` (`transaksi-tcl-and-invariants.test.ts` di DB Staging aktif `ivnikcqmnhtlnfhxtekn`) serta skrip stress test paralel/beban & malformed input tanpa error `500` dan tanpa kebocoran RBAC/HPP.
+3. **Lapis 3 (Browser Multi-Device UI Audit):** Uji nyata di server lokal (`npm run start`) pada 3 ukuran layar (`375x812` HP, `768x1024` Tablet, `1280x800` Desktop) untuk memastikan `0` console error, `0` horizontal overflow, `0` modal terpotong, dan tombol interaktif minimal `44x44px`.
+4. **Lapis 4 (Adversarial QA & Sync Docs):** Audit diff `reviewer-qa` (`SHIP`), sinkronisasi `../Wiramart-Vault/`, `AGENTS.md`, dan `task.md`, lalu **berhenti dan minta izin push ke user**.
 
 ---
 
@@ -95,12 +106,13 @@ Jangan buat full unique index pada kolom nullable yang soft-deleted.
 
 ## 4. Keamanan — Zero Trust
 
-### 4a. Tiga Cookie Sesi (bisa berjalan bersamaan)
+### 4a. Empat Cookie Sesi / Quad-Session (bisa berjalan bersamaan)
 | Cookie | Untuk | Masa berlaku |
 |---|---|---|
-| `sk_admin` | Admin Shift & Manager | 8 jam |
-| `sk_kasir` | Kasir, Gudang, CS (semua `employees`) | 8 jam |
-| `sk_buyer` | Pembeli PWA | 7 hari |
+| `sk_admin` (+ `sk_admin_r`) | Admin Shift & Manager | 8 jam |
+| `sk_kasir` (+ `sk_kasir_r`) | Kasir & CS (operasional `/kasir/*`) | 8 jam |
+| `sk_gudang` (+ `sk_gudang_r`) | Petugas Gudang (`/gudang/*`) | 8 jam |
+| `sk_buyer` | Pembeli PWA (`/order/*`) | 7 hari |
 
 Gunakan `verifyJwt(req)` dari `src/lib/utils/auth.ts`. **Jangan** buat verifikasi JWT sendiri.
 
@@ -137,8 +149,14 @@ Gunakan instance dari `src/lib/utils/rate-limit.ts`. Jangan buat `Map` baru send
 | `buyerOrderLimiter` | 5x / 24 jam / per buyer_id |
 
 ### 4f. RLS
-Semua tabel memiliki Row Level Security aktif (`rls_hardening_v1_2.sql`).
+Semua 36 tabel di schema `public` memiliki Row Level Security aktif (`rls_hardening_v1_2.sql`) dengan policy deny `anon` & `authenticated`.
 Jika menambah tabel baru, tambahkan ke `rls_setup.sql` dan aktifkan RLS-nya.
+
+### 4g. Isolasi Akun Uji & Pengembang (`src/lib/utils/testAccountGuard.ts`)
+- Penandaan akun uji dikunci melalui `employees.is_test_account` (`migration_v4_5_test_account_flag.sql`) + daftar NIM kanonik di `testAccountGuard.ts`.
+- Mutasi operasional akun uji di server produksi live (`VERCEL_ENV === 'production'`) wajib ditolak `HTTP 403 PRODUCTION_TEST_ACCOUNT_BLOCKED` pada seluruh rute `/api/kasir/*` dan `/api/gudang/*`.
+- Akun uji wajib disaring dari seluruh laporan, payroll 50:50, presensi, mutasi stok, cron auto-alpha, dan seluruh sheet Excel (termasuk Backup).
+- Pengujian fitur dan demo dosen wajib dijalankan di **Staging** (`ivnikcqmnhtlnfhxtekn`, akun QA `99000001` sampai `99000004`) atau localhost.
 
 ---
 
@@ -180,13 +198,17 @@ Transaksi POS mendukung `Idempotency-Key` header. Saat menambah endpoint mutasi 
 
 ### 6a. Hierarki Role (siapa bisa apa)
 ```
-Manager        → approve penerimaan barang, putuskan FEFO, laporan laba, MOD check-in
-Admin Shift    → konfirmasi order online, manajemen kasir, maintenance mode
-Kasir          → transaksi POS, buka/tutup shift
-Gudang         → draft penerimaan barang, lapor kondisi FEFO
-CS / Runner    → antar pesanan online, verifikasi PIN
-Buyer          → pesan online, tracking, batal (saat WAITING_*)
+Manager        → penuh: laporan keuangan, HPP, bagi hasil 50:50, export Excel, tutup buku, MOD, pengaturan, karyawan, QRIS, restock barcode, gudang approval & FEFO
+Admin Shift    → operasional harian & backup gudang: dashboard, pesanan online, produk, /gudang, /admin/gudang-approval (penerimaan & FEFO), nota belanja, setoran supplier, jadwal, absensi, swap request, karyawan (read-only), VOID cepat <= 10 mnt (maks 3x/hari); DILARANG akses keuangan/HPP/export/pengaturan/QRIS
+Kasir          → transaksi POS, buka/tutup shift (Blind Count), kas gerak, Biaya ATK, titipan, makanan sisa, izin mandiri PIN
+Gudang         → kelola stok & batch multi-ED di /gudang, tambah/edit/hapus produk, restock langsung (+ bonus supplier), draft penerimaan, lapor & eksekusi FEFO (tanpa HPP/keuangan)
+CS / Runner    → antar pesanan online, verifikasi PIN 6-digit, izin mandiri PIN
+Buyer          → pesan online di /order, tracking, batal (saat WAITING_*)
 ```
+
+### 6g. Pencarian Cepat 3 Portal (`PortalQuickSearch`)
+- Wajib hadir konsisten di header **Manager** (`/manager/*`), **Admin Shift** (`/admin/*`), dan **Gudang** (`/gudang`) lewat 1 komponen reusable dengan 3 profil peran ketat (`MANAGER`, `ADMIN_SHIFT`, `GUDANG`).
+- Memahami bahasa santai/typo Indonesia, memberi panduan ringkas 1 sampai 3 langkah + tombol meluncur ke halaman tujuan, tanpa pop-up otomatis saat login, dan **HARAM** membocorkan menu Manager atau nilai HPP/keuangan ke Admin Shift maupun Gudang.
 
 ### 6b. FEFO — Enum dari schema.ts (bukan PRD lama)
 ```
@@ -243,10 +265,14 @@ npm run db:generate  # generate migrasi dari schema.ts
 npm run db:migrate   # jalankan migrasi ke DB
 npm run db:studio    # Drizzle Studio (browser DB viewer)
 npm run db:backup    # backup DB via CLI
-npm run test         # jalankan test transaksi TCL + invariants
+npm run test         # production-invariants.test.ts (read-only DB produksi)
+npm run test:staging # transaksi-tcl-and-invariants.test.ts (TCL + race condition di DB Staging)
+npm run demo:cek     # pembuktian konsistensi transaksi terakhir di DB
+npx tsx --test src/__tests__/test-account-guard.test.ts # unit test guard akun uji
 ```
 
 > ⛔ `npm run db:push` — **DINONAKTIFKAN**. Akan menimpa skema produksi. Gunakan `db:migrate`.
+> ⛔ **Auto-Push Dilarang** — Wajib lulus 4 Lapis Uji (Pasal 8.4 Peraturan 08) dan izin eksplisit user sebelum `git push`.
 
 ---
 
@@ -256,9 +282,12 @@ Sebelum mengubah area kode tertentu, baca file ini:
 
 | Area | File |
 |---|---|
+| Konstitusi & Peraturan Bisnis (Obsidian Vault) | `../Wiramart-Vault/00 - Peta Utama Wiramart.md` |
+| Aturan Akun Uji, Quick Search 3 Portal & Gate Rilis | `../Wiramart-Vault/00 - Konsep dan Peraturan/Peraturan 08 - Isolasi Akun Uji, Pencarian Cepat 3 Portal, dan Gate Rilis.md` |
+| Panduan Stress Test & Gerbang Uji Pra-Push | `../Wiramart-Vault/05 - Operasional & QA/Panduan Stress Test 4 Role.md` |
 | Skema DB / tabel / enum | `src/lib/db/schema.ts` |
-| Auth & cookie session | `src/lib/utils/auth.ts` |
-| Kalkulasi keuangan | `src/lib/finance/report.ts` |
+| Auth, cookie Quad-Session & guard akun uji | `src/lib/utils/auth.ts`, `src/lib/utils/testAccountGuard.ts` |
+| Kalkulasi keuangan & mutasi stok | `src/lib/finance/report.ts`, `src/lib/services/stockMutationReportService.ts` |
 | Rate limiter | `src/lib/utils/rate-limit.ts` |
 | Delivery & ongkir | `src/features/order/order.types.ts` |
 | Routing & auth guard | `src/proxy.ts` |

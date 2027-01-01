@@ -13,10 +13,11 @@
 
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { eq, and, isNull } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { shiftSwapRequests, shiftSchedules } from '@/lib/db/schema';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import { swapRequestLimiter } from '@/lib/utils/rate-limit';
 import {
   finalizeExpiredEmptySlotSwaps,
@@ -40,6 +41,9 @@ export async function POST(req: NextRequest): Promise<Response> {
   if (!session || session.role !== 'employee') {
     return apiError('Akses ditolak. Login sebagai kasir terlebih dahulu.', 401);
   }
+
+  const testBlock = await guardProductionTestEmployee(req, session);
+  if (testBlock) return testBlock;
 
   const employeeId = session.sub;
   const nim = employeeId; // rate limit key pakai employeeId (sudah unik per NIM)

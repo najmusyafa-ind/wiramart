@@ -1,5 +1,4 @@
-'use client';
-
+// Isomorphic Excel styling & download helpers (aman diimpor dari Server Route & Client Component).
 import type ExcelJS from 'exceljs';
 
 export type SelectedExcelFormat = 'currency' | 'integer' | 'decimal' | 'percent' | 'text';

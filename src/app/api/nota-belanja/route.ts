@@ -4,9 +4,14 @@
 // Akses: MANAGER (Full), ADMIN_SHIFT (Upload + Galeri), GUDANG (Upload + Galeri tanpa nominal)
 // =============================================================
 
-import type { NextRequest } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { apiError, apiOk } from '@/lib/utils/auth';
 import { AppError } from '@/lib/utils/helpers';
+import {
+  PRODUCTION_TEST_BLOCK_CODE,
+  PRODUCTION_TEST_BLOCK_MESSAGE,
+  shouldBlockTestMutationInProduction,
+} from '@/lib/utils/testAccountGuard';
 import {
   CreateReceiptMetaSchema,
   ListReceiptsQuerySchema,
@@ -42,6 +47,25 @@ export async function GET(req: NextRequest): Promise<Response> {
 export async function POST(req: NextRequest): Promise<Response> {
   try {
     const actor = await resolveNotaActor(req);
+    if (
+      actor.employeeId !== null &&
+      shouldBlockTestMutationInProduction({
+        host: req.headers.get('host'),
+        fullName: actor.displayName,
+        nim: actor.employeeNim,
+        isTestAccount: actor.employeeIsTestAccount,
+      })
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: PRODUCTION_TEST_BLOCK_CODE,
+          error: PRODUCTION_TEST_BLOCK_MESSAGE,
+        },
+        { status: 403 },
+      );
+    }
+
     const formData = await req.formData().catch(() => null);
     if (!formData) return apiError('Format request wajib multipart/form-data.', 400);
 

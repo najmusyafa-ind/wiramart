@@ -238,6 +238,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
             and(
               eq(shiftSchedules.employeeId, employees.id),
               eq(employees.isActive, true),
+              eq(employees.isTestAccount, false),
               isNull(employees.deletedAt),
             ),
           )

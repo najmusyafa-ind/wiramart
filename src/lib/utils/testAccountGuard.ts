@@ -18,9 +18,8 @@ export const TEST_ACCOUNT_NIMS = [
 
 export const TEST_ACCOUNT_NAME_KEYWORDS = [
   'testing',
-  'dede',
-  'najmu',
-  'hafidz',
+  'akun uji',
+  'dummy',
 ] as const;
 
 export const PRODUCTION_TEST_BLOCK_CODE = 'PRODUCTION_TEST_ACCOUNT_BLOCKED' as const;

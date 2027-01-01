@@ -23,6 +23,7 @@ import {
   type ExpiryClass,
 } from '@/lib/db/schema';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import { getOffsetDateWib, getTodayWib } from '@/lib/utils/helpers';
 import { isValidCalendarDate } from '@/lib/services/fefoAlertService';
 
@@ -91,6 +92,11 @@ async function authorizeWarehouseEditor(req: NextRequest): Promise<
   const payload = await verifyJwt(req);
   if (!payload || (payload.role !== 'employee' && payload.role !== 'admin')) {
     return { ok: false, response: apiError('Unauthorized: Akses khusus Gudang / Admin Shift / Manager', 401) };
+  }
+
+  const testBlock = await guardProductionTestEmployee(req, payload);
+  if (testBlock) {
+    return { ok: false, response: testBlock };
   }
 
   let actorLabel = '';

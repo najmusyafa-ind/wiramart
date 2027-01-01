@@ -6,6 +6,7 @@
 
 import { NextRequest } from 'next/server';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import { executeConditionReport } from '@/lib/services/fefoAlertService';
 import { AppError } from '@/lib/utils/helpers';
 import { z, ZodError } from 'zod';
@@ -19,6 +20,9 @@ export async function POST(req: NextRequest, context: Context) {
   if (!payload || (payload.role !== 'employee' && payload.role !== 'admin')) {
     return apiError('Akses ditolak: pelaksanaan tindakan hanya untuk petugas gudang atau pengelola.', 403);
   }
+
+  const testBlock = await guardProductionTestEmployee(req, payload);
+  if (testBlock) return testBlock;
 
   const { id } = await context.params;
   if (!z.string().uuid().safeParse(id).success) {

@@ -13,6 +13,7 @@ import { eq, and } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { shiftSwapRequests, shiftSchedules, auditLogs } from '@/lib/db/schema';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 
 export const runtime = 'nodejs';
 
@@ -28,6 +29,9 @@ export async function POST(req: NextRequest, ctx: Context): Promise<Response> {
   if (!session || session.role !== 'employee') {
     return apiError('Akses ditolak. Silakan login sebagai kasir.', 401);
   }
+
+  const testBlock = await guardProductionTestEmployee(req, session);
+  if (testBlock) return testBlock;
 
   const { id } = await ctx.params;
   const peerEmployeeId = session.sub;

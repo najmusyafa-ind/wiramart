@@ -6,6 +6,7 @@
 
 import { NextRequest } from 'next/server';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import { submitStockReceiveDraft } from '@/lib/services/stockReceiveService';
 import { stockSubmitLimiter } from '@/lib/utils/rate-limit';
 import { AppError } from '@/lib/utils/helpers';
@@ -19,6 +20,9 @@ export async function POST(req: NextRequest, context: Context) {
   if (!payload || (payload.role !== 'employee' && payload.role !== 'admin')) {
     return apiError('Forbidden: Hanya petugas gudang / Admin Shift / Manager yang dapat mengajukan draft', 403);
   }
+
+  const testBlock = await guardProductionTestEmployee(req, payload);
+  if (testBlock) return testBlock;
 
   // Rate Limiter: Maksimal 10 submit per 24 jam per aktor
   const rateLimit = stockSubmitLimiter.check(payload.sub, true);

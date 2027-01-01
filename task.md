@@ -1,34 +1,34 @@
-# 🧠 Session Memory — Smartkasir Perwira (Wiramart UNPERBA)
-_Last Updated: 2026-11-13 09:40 WIB_
+# Session Memory: Smartkasir Perwira (Wiramart UNPERBA)
+_Last Updated: 2027-01-01 18:25 WIB_
 
-## 🧬 Stack DNA
-- **Runtime:** Next.js 16.4.3 (App Router, Node 20+, React 19.2.8) — `src/proxy.ts` menggantikan `middleware.ts`
-- **Database:** Supabase PostgreSQL (33 tabel via Drizzle ORM `src/lib/db/schema.ts` + 100% RLS)
-- **Auth:** Custom JWT Session (`jose` + `bcryptjs` 12 rounds) — Triple Cookie Session (`sk_admin`, `sk_kasir`, `sk_buyer`)
+## Stack DNA
+- **Runtime:** Next.js 16.4.6 (App Router, Node 20+, React 19.3.1), `src/proxy.ts` menggantikan `middleware.ts`
+- **Database:** Supabase PostgreSQL (`pzppldiswknbihondojq` produksi, `ivnikcqmnhtlnfhxtekn` staging) — 36 tabel di schema `public` via Drizzle ORM `src/lib/db/schema.ts` + 100% RLS deny `anon`/`authenticated`
+- **Auth:** Custom JWT Session (`jose` + `bcryptjs`) — Quad-Session Cookie (`sk_admin`, `sk_kasir`, `sk_gudang`, `sk_buyer`)
 - **Deploy:** Vercel + Vercel Cron (`scan-fefo`, `expire-orders`, `auto-close-shift`)
-- **Scale:** [indie / campus POS] 1k–10k transactions
-- **Profile:** 🟦 Profile A — Indie Stack (Next.js + Supabase + Vercel / Drizzle)
+- **Konstitusi & Aturan:** `../Wiramart-Vault/00 - Peta Utama Wiramart.md` & `Peraturan 08`
 
-## 🎯 Active Goal
-Harmonisasi dokumentasi arsitektur penuh (Obsidian Vault 32 file, `AGENTS.md`, `CLAUDE.md`, `README.md`, dan sinkronisasi `docs/PRD_*` terhadap Single Source of Truth `schema.ts`), siap menuju Production Deployment Gate.
+## Active Goal
+Penataan aturan rilis v4.5 sampai v4.7 dengan disiplin **Docs & Rules First** dan **Gerbang Uji 4 Lapis Tanpa Auto-Push** (Engineering + Staging TCL/Stress Test + Browser Multi-Device + Adversarial QA + Izin Push Eksplisit).
 
-## ✅ Completed Milestones (v1.0 → v4.0)
-- [x] **POS Kasir & Shift v1.x:** Transaksi atomik (`stock_qty - n WHERE stock_qty >= n`), Split Payment (`CASH`/`QRIS`), Idempotency-Key (`idx_trx_employee_idempotency`), Modal Awal Paten Rp 100.000, Blind Count Tutup Shift, Kas Gerak, Cut-Off Makanan Basah 15:00 WIB, dan Auto-Close Shift Cron.
-- [x] **Database Security & Backup Engine v1.2:** RLS Hardening 100% tabel, SHA-256 Checksum Snapshot Backup & Atomic ACID Restore (`scripts/db-backup.ts`, `scripts/db-restore.ts`, `/admin/pengaturan`).
-- [x] **Historical Data Ingestion (Buku Kas SiDU):** 684 Transaksi Selesai (15 Ags s/d 18 Sep 2026), Total Omzet Rp 3.755.500, Triple Integrity Check 100% PASSED ✅.
-- [x] **Pesanan Online & Delivery PWA v2.0 (`/order`):** Katalog publik, registrasi/login Buyer, kalkulasi ongkir server-side (`DELIVERY_FEE_MAP`: L1=Rp0, L2=Rp1.000, L3/L4/99=Rp2.000), konfirmasi Admin Shift, penugasan CS Runner, verifikasi PIN 6 digit & proteksi No-Show 2x.
-- [x] **Gudang Terintegrasi, Batch FEFO & MOD v3.0:** Separation of Duty (`employees.jabatan='gudang'` vs `admins.adminRole='MANAGER'`), Draft Penerimaan Barang (`DRAFT` → `SUBMITTED` → `APPROVED`/`REVISED`/`REJECTED`), FEFO Radar (`product_condition_reports`), Keputusan Manager (`DISCOUNT`/`DISPLAY_FRONT`/`DESTROY`/`RETURN_SUPPLIER`/`HOLD`), Barcode Override (`DISC-...`), serta Manager on Duty (MOD) Check-In & Sign-Off Closing Harian.
-- [x] **Rekap Kasir v4.0 (F1) & Laporan Keuangan Baku (`src/lib/finance/report.ts`):** Rumus tunggal Omzet, HPP Terjual, Biaya Operasional + Biaya Paten, Pool Mahasiswa 50%, dan Laba Bersih Hak Toko.
-- [x] **Obsidian Knowledge Graph (`../Wiramart-Vault`) & AI Governance (`AGENTS.md` + `CLAUDE.md`):**
-  - 32 berkas markdown terhubung (`00 - MOC Wiramart`, `01 - Arsitektur`, `02 - Role`, `03 - Workflow`, `04 - PRD Asli`, `Catatan Inkonsistensi`).
-  - Seluruh 9 inkonsistensi dokumen vs kode telah diverifikasi dan diselaraskan ke `schema.ts` & `order.types.ts`.
-  - `AGENTS.md` & `CLAUDE.md` telah diisi aturan arsitektur, zero-trust security, dan domain bisnis Wiramart.
-  - `README.md` telah ditulis ulang sesuai kondisi produksi Next.js 16.4.3, dan `task.md` lama di root telah diarsipkan ke `_arsip/task_lama_sept2026.md`.
-- [x] **Hardening Reliabilitas Opsi A (`expire-orders` & D8 App/DDL):**
-  - Lazy expiration pesanan online kedaluwarsa lewat `expireDueOrders` pada admin list, list/detail buyer, reject/cancel, upload bukti transfer (`buyerUploadLimiter`), dan endpoint cron `/api/cron/expire-orders` (aman untuk jadwal cron Vercel Hobby tanpa interval per-menit).
-  - Hardening D8 pada `shifts`: skrip SQL idempoten `src/lib/db/migration_v3_2_shifts_active_unique.sql`, definisi `idx_shifts_one_active_per_employee` di `schema.ts`, serta guard shift `ACTIVE` milik kasir + recovery race condition `23505` di `PATCH /api/kasir/shift/buka`.
+## Completed Milestones (v1.0 sampai v4.5)
+- [x] **POS Kasir, Delivery PWA `/order`, Gudang FEFO & Laporan 50:50 (v1.0 sampai v4.2):** Operasional produksi aktif di Wiramart UNPERBA, 36 tabel `public` + 100% RLS, `production-invariants.test.ts` 23/23 PASS.
+- [x] **Operasional Desember 2026 (`47aca78`, `6d37454`, `95ec276`, `b522488`):** Izin mandiri PIN + buat PIN perdana CS Pelayan, ubah metode bayar Tunai/QRIS terkontrol, Biaya ATK tutup shift, FEFO pemusnahan/retur parsial 1-langkah (`migration_v4_4_fefo_partial_qty.sql`), dan penutupan pembukuan Des 2026 (824 tx, 1.925 unit, Omzet Rp 6.989.500, `0` selisih).
+- [x] **Tahap 1 Awal (`3881718`, 1 Jan 2027):** Migrasi aditif `employees.is_test_account` (`migration_v4_5_test_account_flag.sql`) di DB produksi, rekonstruksi historis `StockMutationReportService` (`eqBroken = 0` Des & Nov), dan perbaikan 9 jalur Excel (`0` error formula, `0` apostrof `'-`).
+- [x] **Tahap 0 — Penataan Aturan Resmi (`Peraturan 08`, 1 Jan 2027):** Penulisan `Peraturan 08` di `Wiramart-Vault`, sinkronisasi `00 - Peta Utama Wiramart.md`, `Konsep Inti Bisnis Wiramart.md`, `Catatan Inkonsistensi.md`, `Panduan Stress Test 4 Role.md`, `Role - Admin Shift.md`, `app/AGENTS.md`, dan `app/task.md`.
 
-## ⏭️ Next Phases (Queued)
-- [ ] **Eksekusi SQL Migrasi Fase 2 (D8):** Jalankan `src/lib/db/migration_v3_2_shifts_active_unique.sql` manual di Supabase SQL Editor (uji di Staging terlebih dahulu, lalu Produksi setelah deploy kode).
-- [ ] **Opsional — PRD v4.0 F2:** Implementasi endpoint `/api/auth/google/*` untuk login kasir via `@student.unperba.ac.id` bila dibutuhkan.
-- [ ] **Production Deployment Gate:** Verifikasi final environment variables di Vercel & jadwal Vercel Cron.
+## Next Phases (Queued — Dilarang Auto-Push Sebelum 4 Lapis Uji Lulus & Izin User)
+- [x] **Tahap 1 Patch & 4-Layer Full Verification (v4.5 — LULUS 4/4 LAPIS, MENUNGGU IZIN PUSH USER):**
+  1. Klon DB Staging lokal terisolasi di PostgreSQL 16 (`127.0.0.1:5433/wiramart_staging`, 36 tabel, 24.255 baris, 138 constraint, 90 index, 77 RLS policy, `mismatches = 0`, `.env.staging.local` gitignored) sambil menjaga `sim-bakso-pak-tarno` tetap hidup untuk dipakai besok.
+  2. Tutup total **24/24 rute mutasi operasional `employee`** (`8` `/api/gudang/*`, `14` `/api/kasir/*`, `1` `/api/cs/pengiriman/[id]`, `1` `/api/nota-belanja`) via `guardProductionTestEmployee` + filter `is_test_account = false` pada `cron/auto-close-shift` PASS 2, tanpa memblokir `MANAGER`/`ADMIN_SHIFT` (A2 utuh).
+  3. Perbaikan crash `HTTP 500` server Next.js 16 pada `GET /api/admin/export` (hapus `'use client'` dari `src/lib/utils/exportSelectedExcel.ts`), verifikasi live HTTP `200` pada `sales_report`, `payroll_slips`, `backup_full`, dan `harian`.
+  4. Anti false-positive nama mahasiswa (`TEST_ACCOUNT_NAME_KEYWORDS = ['testing', 'akun uji', 'dummy']`) + Invariant #24 di `production-invariants.test.ts` + sinkron 36 tabel di `transaksi-tcl-and-invariants.test.ts`.
+  5. **Verifikasi 4/4 Lapis LULUS:** Lapis 1 (`test-account-guard` 8/8, `production-invariants` 24/24, `tsc` 0, `eslint` 0, `next build` 116/116), Lapis 2 (`transaksi-tcl-and-invariants` 12/12 + `stress_test_tahap1` 64/64 guard + 600 profil + 20 mutasi paralel + 3 Excel paralel), Lapis 3 (HTTP E2E 4 jalur `.xlsx` 200 + Chrome nyata 5 rute x 3 viewport `375px`/`768px`/`1280px`: `0` console error, `0` failed network, `0` overflow), Lapis 4 (`reviewer-qa` verdict **`SHIP`**). **Belum commit/push — menunggu izin eksplisit user.** (Catatan: saat `stagingwiramart` Supabase di-restore nanti, terapkan `migration_v4_5_test_account_flag.sql`.)
+- [ ] **Tahap 2 (v4.6 — Quick Search 3 Portal & Responsive):**
+  1. Komponen reusable `PortalQuickSearch` pada **3 portal**: `MANAGER` (`/manager/*`), `ADMIN_SHIFT` (`/admin/*`), dan `GUDANG` (`/gudang`) dengan RBAC ketat (anti-bocor HPP/keuangan), bahasa santai/typo Indonesia, panduan ringkas 1 sampai 3 langkah + deep-link.
+  2. Perbaikan `next/font` variables, 8 modal mobile overflow (`max-height: 90dvh`), clipping tablet `ProdukPageClient`, z-index POS vs banner seasonal, modal Gudang, dan target sentuh minimal `44px`.
+  3. Jalankan 4 Lapis Uji (termasuk stress test 1.000 query slang/typo & beban paralel API) -> tahan push sampai user ACC.
+- [ ] **Tahap 3 (v4.7 — De-Slop `/order` PWA, Login, Landing & EYD V):**
+  1. Instant-Shell `/order` (hapus splash 2,7 detik & pop-up sambutan), fallback offline `public/sw.js`.
+  2. De-slop animasi halaman login tanpa memindah posisi kontrol utama kasir/gudang (jaga muscle memory), de-slop Landing, EYD V, dan aksesibilitas `:focus-visible` + `tabular-nums`.
+  3. Jalankan 4 Lapis Uji -> tahan push sampai user ACC.

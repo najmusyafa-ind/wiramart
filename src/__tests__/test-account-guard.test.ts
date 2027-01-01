@@ -11,6 +11,7 @@ import {
   isProductionLiveEnv,
   shouldBlockTestMutationInProduction,
 } from '@/lib/utils/testAccountGuard';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 
 function withEnv(
   vars: Partial<Record<'NODE_ENV' | 'NEXT_PUBLIC_APP_ENV' | 'VERCEL_ENV', string | undefined>>,
@@ -34,6 +35,34 @@ function withEnv(
       else envRecord[k] = v;
     }
   }
+}
+
+async function withEnvAsync(
+  vars: Partial<Record<'NODE_ENV' | 'NEXT_PUBLIC_APP_ENV' | 'VERCEL_ENV', string | undefined>>,
+  fn: () => Promise<void>,
+) {
+  const prev = {
+    NODE_ENV: process.env.NODE_ENV,
+    NEXT_PUBLIC_APP_ENV: process.env.NEXT_PUBLIC_APP_ENV,
+    VERCEL_ENV: process.env.VERCEL_ENV,
+  };
+  const envRecord = process.env as Record<string, string | undefined>;
+  for (const [k, v] of Object.entries(vars)) {
+    if (v === undefined) delete envRecord[k];
+    else envRecord[k] = v;
+  }
+  try {
+    await fn();
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete envRecord[k];
+      else envRecord[k] = v;
+    }
+  }
+}
+
+function makeReq(host: string) {
+  return { headers: new Headers({ host }) };
 }
 
 describe('testAccountGuard SSOT', () => {
@@ -62,13 +91,37 @@ describe('testAccountGuard SSOT', () => {
     assert.equal(isExcludedTestAccountIdentity('Siti Aminah', '02409988', true), true);
   });
 
-  it('does NOT flag regular student accounts', () => {
+  it('does NOT flag regular student accounts or common student first names (anti false-positive)', () => {
     assert.equal(
       isTestAccountIdentity({ fullName: 'Gita Aprilianingrum', nim: '02302017', isTestAccount: false }),
       false,
     );
     assert.equal(isExcludedTestAccountIdentity('Rina Putri', '02401122', false), false);
     assert.equal(isTestAccountIdentity(null), false);
+
+    // Mahasiswa sungguhan bernama Dede / Hafidz / Najmu dengan NIM biasa tidak boleh terblokir
+    for (const student of [
+      { fullName: 'Dede Pratama', nim: '02401234' },
+      { fullName: 'Hafidz Ramadhan', nim: '02401235' },
+      { fullName: 'Najmu Fikri', nim: '02401236' },
+    ]) {
+      assert.equal(
+        isTestAccountIdentity({ ...student, isTestAccount: false }),
+        false,
+        `Mahasiswa sungguhan "${student.fullName}" tidak boleh terdeteksi akun uji`,
+      );
+      assert.equal(
+        isExcludedTestAccountIdentity(student.fullName, student.nim, false),
+        false,
+      );
+    }
+
+    // Akun QA Staging (bukan keyword uji murni) harus tetap lolos laporan Staging
+    assert.equal(
+      isTestAccountIdentity({ fullName: 'QA Kasir Shift', nim: '99000003', isTestAccount: false }),
+      false,
+    );
+    assert.equal(isExcludedTestAccountIdentity('QA Kasir Shift', '99000003', false), false);
   });
 
   it('distinguishes localhost hosts accurately', () => {
@@ -134,8 +187,24 @@ describe('testAccountGuard SSOT', () => {
       assert.equal(
         shouldBlockTestMutationInProduction({
           host: 'wiramart.unperba.ac.id',
-          fullName: 'Najmu Test',
+          fullName: 'Akun Testing',
           nim: '02409999',
+        }),
+        true,
+      );
+      assert.equal(
+        shouldBlockTestMutationInProduction({
+          host: 'wiramart.unperba.ac.id',
+          fullName: 'Dummy Kasir',
+          nim: '02409998',
+        }),
+        true,
+      );
+      assert.equal(
+        shouldBlockTestMutationInProduction({
+          host: 'wiramart.unperba.ac.id',
+          fullName: 'Akun Uji',
+          nim: '02409997',
         }),
         true,
       );
@@ -157,6 +226,24 @@ describe('testAccountGuard SSOT', () => {
         }),
         false,
       );
+      assert.equal(
+        shouldBlockTestMutationInProduction({
+          host: 'wiramart.unperba.ac.id',
+          fullName: 'Dede Pratama',
+          nim: '02401234',
+          isTestAccount: false,
+        }),
+        false,
+      );
+      assert.equal(
+        shouldBlockTestMutationInProduction({
+          host: 'wiramart.unperba.ac.id',
+          fullName: 'QA Kasir Shift',
+          nim: '99000003',
+          isTestAccount: false,
+        }),
+        false,
+      );
     });
 
     // Staging: test account ALLOWED for demo
@@ -167,6 +254,15 @@ describe('testAccountGuard SSOT', () => {
           fullName: 'Dede Developer',
           nim: '02405013',
           isTestAccount: true,
+        }),
+        false,
+      );
+      assert.equal(
+        shouldBlockTestMutationInProduction({
+          host: 'staging.wiramart.unperba.ac.id',
+          fullName: 'Dummy Kasir',
+          nim: '02409998',
+          isTestAccount: false,
         }),
         false,
       );
@@ -190,12 +286,108 @@ describe('testAccountGuard SSOT', () => {
       assert.equal(
         shouldBlockTestMutationInProduction({
           host: 'localhost:3000',
-          fullName: 'Hafidz',
+          fullName: 'Akun Uji',
           nim: '02405015',
           isTestAccount: true,
         }),
         false,
       );
     });
+  });
+
+  it('guardProductionTestEmployee returns HTTP 403 for test employees in prod, allows staging/localhost/students, and NEVER blocks admin', async () => {
+    const blockedCases = [
+      { label: 'NIM 02405013', fullName: 'Dede Developer', nim: '02405013', isTestAccount: false },
+      { label: 'isTestAccount=true', fullName: 'Siti Reguler', nim: '02408888', isTestAccount: true },
+      { label: 'Akun Testing', fullName: 'Akun Testing', nim: '02408887', isTestAccount: false },
+      { label: 'Dummy Kasir', fullName: 'Dummy Kasir', nim: '02408886', isTestAccount: false },
+      { label: 'Akun Uji', fullName: 'Akun Uji', nim: '02408885', isTestAccount: false },
+    ] as const;
+
+    await withEnvAsync(
+      { NODE_ENV: 'production', NEXT_PUBLIC_APP_ENV: undefined, VERCEL_ENV: 'production' },
+      async () => {
+        for (const tc of blockedCases) {
+          const res = await guardProductionTestEmployee(
+            makeReq('wiramart.unperba.ac.id'),
+            { sub: 'emp-test', role: 'employee', name: tc.fullName, nim: tc.nim },
+            async () => ({ fullName: tc.fullName, nim: tc.nim, isTestAccount: tc.isTestAccount }),
+          );
+          assert.notEqual(res, null, `${tc.label} wajib diblokir 403 di VERCEL_ENV=production`);
+          assert.equal(res!.status, 403);
+          const json = (await res!.json()) as { success: boolean; code: string; error: string };
+          assert.equal(json.success, false);
+          assert.equal(json.code, PRODUCTION_TEST_BLOCK_CODE);
+          assert.equal(json.error, PRODUCTION_TEST_BLOCK_MESSAGE);
+        }
+
+        // Mahasiswa sungguhan & QA Staging tetap diizinkan (null)
+        for (const allowed of [
+          { fullName: 'Dede Pratama', nim: '02401234', isTestAccount: false },
+          { fullName: 'Hafidz Ramadhan', nim: '02401235', isTestAccount: false },
+          { fullName: 'Najmu Fikri', nim: '02401236', isTestAccount: false },
+          { fullName: 'QA Kasir Shift', nim: '99000003', isTestAccount: false },
+        ]) {
+          const res = await guardProductionTestEmployee(
+            makeReq('wiramart.unperba.ac.id'),
+            { sub: 'emp-real', role: 'employee', name: allowed.fullName, nim: allowed.nim },
+            async () => allowed,
+          );
+          assert.equal(res, null, `${allowed.fullName} tidak boleh diblokir`);
+        }
+
+        // Manager & Admin Shift (role === 'admin') TIDAK PERNAH diblokir dan tidak query DB employee
+        let lookupCalled = false;
+        const adminManagerRes = await guardProductionTestEmployee(
+          makeReq('wiramart.unperba.ac.id'),
+          { sub: 'adm-1', role: 'admin', adminRole: 'MANAGER', username: 'manager' },
+          async () => {
+            lookupCalled = true;
+            return { fullName: 'Akun Testing', nim: '02405013', isTestAccount: true };
+          },
+        );
+        const adminShiftRes = await guardProductionTestEmployee(
+          makeReq('wiramart.unperba.ac.id'),
+          { sub: 'adm-2', role: 'admin', adminRole: 'ADMIN_SHIFT', username: 'admin_shift' },
+          async () => {
+            lookupCalled = true;
+            return { fullName: 'Akun Testing', nim: '02405013', isTestAccount: true };
+          },
+        );
+        assert.equal(adminManagerRes, null);
+        assert.equal(adminShiftRes, null);
+        assert.equal(lookupCalled, false);
+      },
+    );
+
+    // Di Staging: seluruh akun uji diizinkan (null)
+    await withEnvAsync(
+      { NODE_ENV: 'production', NEXT_PUBLIC_APP_ENV: 'staging', VERCEL_ENV: 'production' },
+      async () => {
+        for (const tc of blockedCases) {
+          const res = await guardProductionTestEmployee(
+            makeReq('staging.wiramart.unperba.ac.id'),
+            { sub: 'emp-test', role: 'employee', name: tc.fullName, nim: tc.nim },
+            async () => ({ fullName: tc.fullName, nim: tc.nim, isTestAccount: tc.isTestAccount }),
+          );
+          assert.equal(res, null, `${tc.label} wajib diizinkan di staging`);
+        }
+      },
+    );
+
+    // Di Localhost: seluruh akun uji diizinkan (null)
+    await withEnvAsync(
+      { NODE_ENV: 'production', NEXT_PUBLIC_APP_ENV: undefined, VERCEL_ENV: undefined },
+      async () => {
+        for (const tc of blockedCases) {
+          const res = await guardProductionTestEmployee(
+            makeReq('localhost:3000'),
+            { sub: 'emp-test', role: 'employee', name: tc.fullName, nim: tc.nim },
+            async () => ({ fullName: tc.fullName, nim: tc.nim, isTestAccount: tc.isTestAccount }),
+          );
+          assert.equal(res, null, `${tc.label} wajib diizinkan di localhost`);
+        }
+      },
+    );
   });
 });

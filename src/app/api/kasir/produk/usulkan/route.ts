@@ -11,6 +11,7 @@ import { db } from '@/lib/db/client';
 import { productProposals, categories, products } from '@/lib/db/schema';
 import { eq, and, desc, isNull } from 'drizzle-orm';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 
 export const runtime = 'nodejs';
 
@@ -63,6 +64,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!payload || payload.role !== 'employee') {
     return apiError('Unauthorized', 401);
   }
+
+  const testBlock = await guardProductionTestEmployee(req, payload);
+  if (testBlock) return testBlock;
 
   const employeeId = payload.sub as string;
 

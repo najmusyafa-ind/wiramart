@@ -6,6 +6,7 @@
 
 import { NextRequest } from 'next/server';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import {
   getStockReceiveDraftDetail,
   updateStockReceiveDraft,
@@ -48,6 +49,9 @@ export async function PATCH(req: NextRequest, context: Context) {
   if (!payload || (payload.role !== 'employee' && payload.role !== 'admin')) {
     return apiError('Forbidden: Hanya petugas gudang / Admin Shift / Manager yang dapat mengubah draft', 403);
   }
+
+  const testBlock = await guardProductionTestEmployee(req, payload);
+  if (testBlock) return testBlock;
 
   const { id } = await context.params;
   if (!id) {

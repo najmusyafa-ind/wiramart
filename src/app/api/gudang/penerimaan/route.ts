@@ -6,6 +6,7 @@
 
 import { NextRequest } from 'next/server';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import {
   createStockReceiveDraft,
   getStockReceiveDrafts,
@@ -81,6 +82,9 @@ export async function POST(req: NextRequest) {
   if (!payload || (payload.role !== 'employee' && payload.role !== 'admin')) {
     return apiError('Forbidden: Pembuatan nota penerimaan hanya untuk Petugas Gudang atau Admin Kasir', 403);
   }
+
+  const testBlock = await guardProductionTestEmployee(req, payload);
+  if (testBlock) return testBlock;
 
   try {
     const body = await req.json();

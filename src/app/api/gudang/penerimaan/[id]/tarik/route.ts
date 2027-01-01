@@ -6,6 +6,7 @@
 
 import { NextRequest } from 'next/server';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import { cancelSubmittedStockReceiveDraft } from '@/lib/services/stockReceiveService';
 import { AppError } from '@/lib/utils/helpers';
 
@@ -18,6 +19,9 @@ export async function POST(req: NextRequest, context: Context) {
   if (!payload || (payload.role !== 'employee' && payload.role !== 'admin')) {
     return apiError('Unauthorized: Akses ditolak', 401);
   }
+
+  const testBlock = await guardProductionTestEmployee(req, payload);
+  if (testBlock) return testBlock;
 
   const { id } = await context.params;
   if (!id) {

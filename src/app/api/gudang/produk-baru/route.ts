@@ -6,6 +6,7 @@
 
 import { NextRequest } from 'next/server';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
+import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import {
   proposeNewProductByWarehouse,
   ProposeNewProductSchema,
@@ -21,6 +22,9 @@ export async function POST(req: NextRequest) {
   if (!payload || (payload.role !== 'employee' && payload.role !== 'admin')) {
     return apiError('Unauthorized: Akses khusus Petugas Gudang, Admin Shift, atau Manager.', 401);
   }
+
+  const testBlock = await guardProductionTestEmployee(req, payload);
+  if (testBlock) return testBlock;
 
   // Petugas Gudang, Admin Shift, & Manager berwenang menambah produk baru langsung (saling backup).
   // Cek kuota anti-flood (200/jam) tanpa langsung memotong kuota bila validasi form gagal.
