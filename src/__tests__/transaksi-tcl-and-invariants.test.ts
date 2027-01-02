@@ -23,7 +23,7 @@ import {
   transactionPayments,
   transactionLogs,
 } from '@/lib/db/schema';
-import { eq, and, isNull, gt, sql } from 'drizzle-orm';
+import { eq, and, isNull, gt, gte, sql } from 'drizzle-orm';
 import { signAccessToken } from '@/lib/utils/auth';
 import { POST as postTransaksi } from '@/app/api/kasir/transaksi/route';
 
@@ -146,6 +146,7 @@ describe('2. Integrasi TCL (COMMIT, REJECTED, ROLLED_BACK, Idempotency) & 3. Kon
           eq(products.isActive, true),
           isNull(products.deletedAt),
           gt(products.stockQty, 5),
+          gte(products.sellingPrice, '500'),
           sql`${products.sellingPrice} >= ${products.costPrice}`,
         ),
       )

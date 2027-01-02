@@ -13,7 +13,7 @@ import {
   type OnlineOrder,
 } from '@/lib/db/schema';
 import { eq, and, isNull, inArray, desc } from 'drizzle-orm';
-import { AppError } from '@/lib/utils/helpers';
+import { AppError, getProductBundleStep } from '@/lib/utils/helpers';
 import {
   calculateDeliveryFee,
   generateOrderNumber,
@@ -76,6 +76,7 @@ export async function createOnlineOrder(
     .select({
       id: products.id,
       name: products.name,
+      unit: products.unit,
       sellingPrice: products.sellingPrice,
       isActive: products.isActive,
     })
@@ -84,11 +85,19 @@ export async function createOnlineOrder(
 
   const productMap = new Map(productRows.map((p) => [p.id, p]));
 
-  // Validasi semua produk ditemukan dan aktif
+  // Validasi semua produk ditemukan, aktif, dan memenuhi kelipatan paket
   for (const item of input.items) {
     const p = productMap.get(item.productId);
     if (!p || !p.isActive) {
       throw new AppError('PRODUCT_NOT_FOUND', `Produk tidak ditemukan atau sudah tidak aktif`, 422);
+    }
+    const step = getProductBundleStep(p.sellingPrice);
+    if (step > 1 && item.quantity % step !== 0) {
+      throw new AppError(
+        'INVALID_BUNDLE_QTY',
+        `Produk "${p.name}" hanya dapat dipesan kelipatan ${step} ${p.unit}.`,
+        422,
+      );
     }
   }
 

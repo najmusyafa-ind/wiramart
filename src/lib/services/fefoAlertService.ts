@@ -17,7 +17,7 @@ import {
   employees,
   auditLogs,
 } from '@/lib/db/schema';
-import { eq, and, gt, lt, lte, isNull, desc, asc, count, or, ilike, inArray, notInArray, sql } from 'drizzle-orm';
+import { eq, and, gt, lt, lte, isNull, isNotNull, desc, asc, count, or, ilike, inArray, notInArray, sql } from 'drizzle-orm';
 import {
   AppError,
   getTodayWib,
@@ -145,10 +145,16 @@ export async function scanAndGenerateFEFOAlerts(): Promise<{
   scannedBatches: number;
   newAlerts: number;
   updatedAlerts: number;
+  truncated: boolean;
 }> {
   const now = new Date();
   const todayStr = getTodayWib(now);
   const in7Days = getOffsetDateWib(7, now);
+  const CHUNK = 500;
+  const MAX_CHUNKS = 20;
+  const MAX_SCAN = 5000;
+  const EXPIRED_REVOKE_NOTE =
+    '[BLOKIR OTOMATIS KEDALUWARSA] Batch melewati tanggal kedaluwarsa. Diskon dinonaktifkan otomatis; wajib ditarik dan dimusnahkan atau diretur ke pemasok.';
 
   // 0A. Auto-nonaktifkan seluruh kebijakan & barcode diskon yang sudah melewati masa berlaku (validUntil < todayStr)
   const expiredPolicies = await db
@@ -172,20 +178,23 @@ export async function scanAndGenerateFEFOAlerts(): Promise<{
       );
   }
 
-  // 0B. Tutup otomatis (CLOSED) alert terbuka yang batch-nya sudah berstok 0 (hapus alert hantu)
-  const zeroQtyReports = await db
-    .select({ id: productConditionReports.id })
-    .from(productConditionReports)
-    .innerJoin(stockBatches, eq(productConditionReports.batchId, stockBatches.id))
-    .where(
-      and(
-        lte(stockBatches.currentQty, 0),
-        notInArray(productConditionReports.status, ['EXECUTED', 'CLOSED']),
-      ),
-    )
-    .limit(500);
+  // 0B. Tutup otomatis (CLOSED) alert terbuka yang batch-nya sudah berstok 0 (hapus alert hantu) — chunked
+  let zeroChunkCount = 0;
+  while (zeroChunkCount < MAX_CHUNKS) {
+    const zeroQtyReports = await db
+      .select({ id: productConditionReports.id })
+      .from(productConditionReports)
+      .innerJoin(stockBatches, eq(productConditionReports.batchId, stockBatches.id))
+      .where(
+        and(
+          lte(stockBatches.currentQty, 0),
+          notInArray(productConditionReports.status, ['EXECUTED', 'CLOSED']),
+        ),
+      )
+      .limit(CHUNK);
 
-  if (zeroQtyReports.length > 0) {
+    if (zeroQtyReports.length === 0) break;
+
     await db
       .update(productConditionReports)
       .set({ status: 'CLOSED', updatedAt: now })
@@ -195,22 +204,28 @@ export async function scanAndGenerateFEFOAlerts(): Promise<{
           zeroQtyReports.map((r) => r.id),
         ),
       );
+
+    zeroChunkCount++;
+    if (zeroQtyReports.length < CHUNK) break;
   }
 
-  // 0C. Tutup otomatis (CLOSED) alert ALERT_ONLY yang tanggal expired-nya diperpanjang > 7 hari / dikosongkan
-  const outOfWindowReports = await db
-    .select({ id: productConditionReports.id })
-    .from(productConditionReports)
-    .innerJoin(stockBatches, eq(productConditionReports.batchId, stockBatches.id))
-    .where(
-      and(
-        eq(productConditionReports.status, 'ALERT_ONLY'),
-        or(isNull(stockBatches.expiryDate), gt(stockBatches.expiryDate, in7Days)),
-      ),
-    )
-    .limit(500);
+  // 0C. Tutup otomatis (CLOSED) alert ALERT_ONLY yang tanggal expired-nya diperpanjang > 7 hari / dikosongkan — chunked
+  let oowChunkCount = 0;
+  while (oowChunkCount < MAX_CHUNKS) {
+    const outOfWindowReports = await db
+      .select({ id: productConditionReports.id })
+      .from(productConditionReports)
+      .innerJoin(stockBatches, eq(productConditionReports.batchId, stockBatches.id))
+      .where(
+        and(
+          eq(productConditionReports.status, 'ALERT_ONLY'),
+          or(isNull(stockBatches.expiryDate), gt(stockBatches.expiryDate, in7Days)),
+        ),
+      )
+      .limit(CHUNK);
 
-  if (outOfWindowReports.length > 0) {
+    if (outOfWindowReports.length === 0) break;
+
     await db
       .update(productConditionReports)
       .set({ status: 'CLOSED', updatedAt: now })
@@ -220,78 +235,235 @@ export async function scanAndGenerateFEFOAlerts(): Promise<{
           outOfWindowReports.map((r) => r.id),
         ),
       );
+
+    oowChunkCount++;
+    if (outOfWindowReports.length < CHUNK) break;
   }
 
   // Cari seluruh batch aktif dengan sisa stok > 0 yang expired dalam <= 7 hari (atau sudah lewat)
-  const expiringBatches = await db
-    .select({
-      batchId: stockBatches.id,
-      productId: stockBatches.productId,
-      currentQty: stockBatches.currentQty,
-      expiryDate: stockBatches.expiryDate,
-      productName: products.name,
-    })
-    .from(stockBatches)
-    .innerJoin(products, eq(stockBatches.productId, products.id))
-    .where(
-      and(
-        gt(stockBatches.currentQty, 0),
-        lte(stockBatches.expiryDate, in7Days),
-        isNull(products.deletedAt),
-        eq(products.isActive, true),
-      ),
-    )
-    .orderBy(asc(stockBatches.expiryDate))
-    .limit(500);
-
+  // Keyset pagination pada (expiry_date ASC, id ASC) dengan safety cap MAX_SCAN
+  let scannedBatches = 0;
   let newAlerts = 0;
   let updatedAlerts = 0;
+  let truncated = false;
+  let cursor: { expiryDate: string; id: string } | null = null;
 
-  for (const b of expiringBatches) {
-    if (!b.expiryDate) continue;
+  while (scannedBatches < MAX_SCAN) {
+    const remaining = MAX_SCAN - scannedBatches;
+    const fetchLimit = remaining <= CHUNK ? remaining + 1 : CHUNK;
 
-    const daysRemaining = calculateDaysDifference(b.expiryDate, todayStr);
-    const alertLevel = classifyAlertLevel(daysRemaining);
-    const isAlreadyExpired = b.expiryDate < todayStr;
+    const whereConditions = [
+      gt(stockBatches.currentQty, 0),
+      isNotNull(stockBatches.expiryDate),
+      lte(stockBatches.expiryDate, in7Days),
+      isNull(products.deletedAt),
+      eq(products.isActive, true),
+    ];
 
-    // Cek apakah batch sudah memiliki laporan terbuka (selain EXECUTED dan CLOSED)
-    const [openReport] = await db
+    if (cursor !== null) {
+      const cursorCond = or(
+        gt(stockBatches.expiryDate, cursor.expiryDate),
+        and(eq(stockBatches.expiryDate, cursor.expiryDate), gt(stockBatches.id, cursor.id)),
+      );
+      if (cursorCond) whereConditions.push(cursorCond);
+    }
+
+    const rawChunk = await db
       .select({
-        id: productConditionReports.id,
-        status: productConditionReports.status,
-        managerDecision: productConditionReports.managerDecision,
+        batchId: stockBatches.id,
+        productId: stockBatches.productId,
+        currentQty: stockBatches.currentQty,
+        expiryDate: stockBatches.expiryDate,
+        productName: products.name,
       })
-      .from(productConditionReports)
-      .where(
-        and(
-          eq(productConditionReports.batchId, b.batchId),
-          notInArray(productConditionReports.status, ['EXECUTED', 'CLOSED']),
-        ),
-      )
-      .limit(1);
+      .from(stockBatches)
+      .innerJoin(products, eq(stockBatches.productId, products.id))
+      .where(and(...whereConditions))
+      .orderBy(asc(stockBatches.expiryDate), asc(stockBatches.id))
+      .limit(fetchLimit);
 
-    if (openReport) {
-      if (openReport.status === 'ALERT_ONLY') {
-        await db
-          .update(productConditionReports)
-          .set({
+    if (rawChunk.length === 0) break;
+
+    let hitCap = false;
+    let expiringBatches = rawChunk;
+    if (rawChunk.length > remaining) {
+      expiringBatches = rawChunk.slice(0, remaining);
+      truncated = true;
+      hitCap = true;
+      console.warn(
+        `[FEFO Scan] Batas aman pemindaian tercapai (${MAX_SCAN} batch). Sisa batch akan dipindai pada siklus berikutnya.`,
+      );
+    }
+
+    scannedBatches += expiringBatches.length;
+
+    const lastRow = expiringBatches[expiringBatches.length - 1];
+    if (lastRow?.expiryDate) {
+      cursor = { expiryDate: lastRow.expiryDate, id: lastRow.batchId };
+    }
+
+    const validBatches = expiringBatches.filter(
+      (b): b is typeof b & { expiryDate: string } => Boolean(b.expiryDate),
+    );
+
+    if (validBatches.length > 0) {
+      const batchIds = validBatches.map((b) => b.batchId);
+
+      // Bulk-prefetch openReports & executedReports per chunk (2 query pengganti 2 * N)
+      const [openReports, executedReports] = await Promise.all([
+        db
+          .select({
+            id: productConditionReports.id,
+            batchId: productConditionReports.batchId,
+            status: productConditionReports.status,
+            managerDecision: productConditionReports.managerDecision,
+            alertLevel: productConditionReports.alertLevel,
+            qtyAtAlert: productConditionReports.qtyAtAlert,
+            daysRemainingAtAlert: productConditionReports.daysRemainingAtAlert,
+          })
+          .from(productConditionReports)
+          .where(
+            and(
+              inArray(productConditionReports.batchId, batchIds),
+              notInArray(productConditionReports.status, ['EXECUTED', 'CLOSED']),
+            ),
+          ),
+        db
+          .select({
+            id: productConditionReports.id,
+            batchId: productConditionReports.batchId,
+            managerDecision: productConditionReports.managerDecision,
+          })
+          .from(productConditionReports)
+          .where(
+            and(
+              inArray(productConditionReports.batchId, batchIds),
+              eq(productConditionReports.status, 'EXECUTED'),
+            ),
+          )
+          .orderBy(desc(productConditionReports.executedAt), desc(productConditionReports.createdAt)),
+      ]);
+
+      const openReportByBatch = new Map<string, (typeof openReports)[number]>();
+      for (const r of openReports) {
+        if (!openReportByBatch.has(r.batchId)) {
+          openReportByBatch.set(r.batchId, r);
+        }
+      }
+
+      const latestExecutedByBatch = new Map<string, (typeof executedReports)[number]>();
+      const hasExecutedPromoByBatch = new Set<string>();
+      for (const r of executedReports) {
+        if (!latestExecutedByBatch.has(r.batchId)) {
+          latestExecutedByBatch.set(r.batchId, r);
+        }
+        if (r.managerDecision === 'DISCOUNT' || r.managerDecision === 'DISPLAY_FRONT') {
+          hasExecutedPromoByBatch.add(r.batchId);
+        }
+      }
+
+      const batchIdsToDeactivatePolicies: string[] = [];
+      const alertOnlyUpdates: Array<{
+        id: string;
+        alertLevel: AlertLevel;
+        qtyAtAlert: number;
+        daysRemainingAtAlert: number;
+      }> = [];
+      const expiredApprovedRevokes: Array<{
+        id: string;
+        qtyAtAlert: number;
+        daysRemainingAtAlert: number;
+      }> = [];
+      const newAlertValues: Array<{
+        batchId: string;
+        alertLevel: AlertLevel;
+        qtyAtAlert: number;
+        daysRemainingAtAlert: number;
+        status: 'ALERT_ONLY';
+        managerNote: string | null;
+      }> = [];
+
+      for (const b of validBatches) {
+        const daysRemaining = calculateDaysDifference(b.expiryDate, todayStr);
+        const alertLevel = classifyAlertLevel(daysRemaining);
+        const isAlreadyExpired = b.expiryDate < todayStr;
+        const openReport = openReportByBatch.get(b.batchId);
+
+        if (openReport) {
+          if (openReport.status === 'ALERT_ONLY') {
+            // Lewati UPDATE no-op bila seluruh field ALERT_ONLY tidak berubah
+            if (
+              openReport.alertLevel !== alertLevel ||
+              openReport.qtyAtAlert !== b.currentQty ||
+              openReport.daysRemainingAtAlert !== daysRemaining
+            ) {
+              alertOnlyUpdates.push({
+                id: openReport.id,
+                alertLevel,
+                qtyAtAlert: b.currentQty,
+                daysRemainingAtAlert: daysRemaining,
+              });
+            }
+          } else if (
+            isAlreadyExpired &&
+            openReport.status === 'APPROVED' &&
+            (openReport.managerDecision === 'DISCOUNT' ||
+              openReport.managerDecision === 'DISPLAY_FRONT')
+          ) {
+            batchIdsToDeactivatePolicies.push(b.batchId);
+            expiredApprovedRevokes.push({
+              id: openReport.id,
+              qtyAtAlert: b.currentQty,
+              daysRemainingAtAlert: daysRemaining,
+            });
+          }
+          continue;
+        }
+
+        // Tidak ada laporan terbuka pada batch ini
+        if (isAlreadyExpired) {
+          batchIdsToDeactivatePolicies.push(b.batchId);
+          newAlertValues.push({
+            batchId: b.batchId,
+            alertLevel: 'H1_KRITIS',
+            qtyAtAlert: b.currentQty,
+            daysRemainingAtAlert: daysRemaining,
+            status: 'ALERT_ONLY',
+            managerNote: hasExecutedPromoByBatch.has(b.batchId) ? EXPIRED_REVOKE_NOTE : null,
+          });
+        } else {
+          // Cek apakah tindakan EXECUTED terakhir adalah DISKON/PAJANG DEPAN yang masih aktif sebelum kedaluwarsa
+          const latestExecuted = latestExecutedByBatch.get(b.batchId);
+          if (
+            latestExecuted &&
+            (latestExecuted.managerDecision === 'DISCOUNT' ||
+              latestExecuted.managerDecision === 'DISPLAY_FRONT')
+          ) {
+            continue;
+          }
+
+          newAlertValues.push({
+            batchId: b.batchId,
             alertLevel,
             qtyAtAlert: b.currentQty,
             daysRemainingAtAlert: daysRemaining,
-            updatedAt: now,
-          })
-          .where(eq(productConditionReports.id, openReport.id));
-        updatedAlerts++;
-      } else if (
-        isAlreadyExpired &&
-        openReport.status === 'APPROVED' &&
-        (openReport.managerDecision === 'DISCOUNT' || openReport.managerDecision === 'DISPLAY_FRONT')
-      ) {
-        // Nonaktifkan seluruh kebijakan & barcode diskon aktif pada batch yang sudah kedaluwarsa
+            status: 'ALERT_ONLY',
+            managerNote: null,
+          });
+        }
+      }
+
+      // Bulk-nonaktifkan kebijakan & barcode diskon pada batch kedaluwarsa (2 query pengganti 2 * N)
+      if (batchIdsToDeactivatePolicies.length > 0) {
         const activeBatchPolicies = await db
           .update(discountPolicies)
           .set({ isActive: false, updatedAt: now })
-          .where(and(eq(discountPolicies.batchId, b.batchId), eq(discountPolicies.isActive, true)))
+          .where(
+            and(
+              inArray(discountPolicies.batchId, batchIdsToDeactivatePolicies),
+              eq(discountPolicies.isActive, true),
+            ),
+          )
           .returning({ id: discountPolicies.id });
 
         if (activeBatchPolicies.length > 0) {
@@ -308,119 +480,76 @@ export async function scanAndGenerateFEFOAlerts(): Promise<{
               ),
             );
         }
-
-        await db
-          .update(productConditionReports)
-          .set({
-            status: 'ALERT_ONLY',
-            alertLevel: 'H1_KRITIS',
-            qtyAtAlert: b.currentQty,
-            daysRemainingAtAlert: daysRemaining,
-            managerDecision: null,
-            approvedDiscountPct: null,
-            managerNote:
-              '[BLOKIR OTOMATIS KEDALUWARSA] Batch melewati tanggal kedaluwarsa. Diskon dinonaktifkan otomatis; wajib ditarik dan dimusnahkan atau diretur ke pemasok.',
-            updatedAt: now,
-          })
-          .where(eq(productConditionReports.id, openReport.id));
-        updatedAlerts++;
       }
-      continue;
+
+      // Bulk-update ALERT_ONLY yang berubah nilainya (1 statement)
+      if (alertOnlyUpdates.length > 0) {
+        const nowIso = now.toISOString();
+        const valueTuples = alertOnlyUpdates.map(
+          (u) =>
+            sql`(${u.id}::uuid, ${u.alertLevel}::public.alert_level, ${u.qtyAtAlert}::integer, ${u.daysRemainingAtAlert}::integer)`,
+        );
+        const updatedRows = await db.execute(sql`
+          UPDATE ${productConditionReports} AS r
+          SET
+            alert_level = v.alert_level,
+            qty_at_alert = v.qty_at_alert,
+            days_remaining_at_alert = v.days_remaining_at_alert,
+            updated_at = ${nowIso}::timestamptz
+          FROM (VALUES ${sql.join(valueTuples, sql`, `)})
+            AS v(id, alert_level, qty_at_alert, days_remaining_at_alert)
+          WHERE r.id = v.id
+            AND r.status = 'ALERT_ONLY'
+          RETURNING r.id
+        `);
+        updatedAlerts += Array.isArray(updatedRows) ? updatedRows.length : alertOnlyUpdates.length;
+      }
+
+      // Bulk-revoke APPROVED promo yang sudah melewati kedaluwarsa (1 statement)
+      if (expiredApprovedRevokes.length > 0) {
+        const nowIso = now.toISOString();
+        const revokeTuples = expiredApprovedRevokes.map(
+          (u) => sql`(${u.id}::uuid, ${u.qtyAtAlert}::integer, ${u.daysRemainingAtAlert}::integer)`,
+        );
+        const revokedRows = await db.execute(sql`
+          UPDATE ${productConditionReports} AS r
+          SET
+            status = 'ALERT_ONLY',
+            alert_level = 'H1_KRITIS',
+            qty_at_alert = v.qty_at_alert,
+            days_remaining_at_alert = v.days_remaining_at_alert,
+            manager_decision = NULL,
+            approved_discount_pct = NULL,
+            manager_note = ${EXPIRED_REVOKE_NOTE},
+            updated_at = ${nowIso}::timestamptz
+          FROM (VALUES ${sql.join(revokeTuples, sql`, `)})
+            AS v(id, qty_at_alert, days_remaining_at_alert)
+          WHERE r.id = v.id
+            AND r.status = 'APPROVED'
+          RETURNING r.id
+        `);
+        updatedAlerts += Array.isArray(revokedRows) ? revokedRows.length : expiredApprovedRevokes.length;
+      }
+
+      // Bulk-insert alert baru dalam 1 statement (aman terhadap balapan indeks unik parsial)
+      if (newAlertValues.length > 0) {
+        const insertedAlerts = await db
+          .insert(productConditionReports)
+          .values(newAlertValues)
+          .onConflictDoNothing()
+          .returning({ id: productConditionReports.id });
+        newAlerts += insertedAlerts.length;
+      }
     }
 
-    // Tidak ada laporan terbuka pada batch ini
-    if (isAlreadyExpired) {
-      // Nonaktifkan seluruh kebijakan & barcode diskon aktif pada batch kedaluwarsa
-      const activeBatchPolicies = await db
-        .update(discountPolicies)
-        .set({ isActive: false, updatedAt: now })
-        .where(and(eq(discountPolicies.batchId, b.batchId), eq(discountPolicies.isActive, true)))
-        .returning({ id: discountPolicies.id });
-
-      if (activeBatchPolicies.length > 0) {
-        await db
-          .update(discountBarcodes)
-          .set({ isActive: false, remainingQty: 0 })
-          .where(
-            and(
-              inArray(
-                discountBarcodes.policyId,
-                activeBatchPolicies.map((p) => p.id),
-              ),
-              eq(discountBarcodes.isActive, true),
-            ),
-          );
-      }
-
-      const [prevExecutedPromo] = await db
-        .select({ id: productConditionReports.id })
-        .from(productConditionReports)
-        .where(
-          and(
-            eq(productConditionReports.batchId, b.batchId),
-            eq(productConditionReports.status, 'EXECUTED'),
-            inArray(productConditionReports.managerDecision, ['DISCOUNT', 'DISPLAY_FRONT']),
-          ),
-        )
-        .limit(1);
-
-      // Sisipkan laporan ALERT_ONLY baru tanpa menimpa riwayat EXECUTED (aman terhadap balapan indeks unik parsial)
-      const insertedExpiredAlert = await db
-        .insert(productConditionReports)
-        .values({
-          batchId: b.batchId,
-          alertLevel: 'H1_KRITIS',
-          qtyAtAlert: b.currentQty,
-          daysRemainingAtAlert: daysRemaining,
-          status: 'ALERT_ONLY',
-          managerNote: prevExecutedPromo
-            ? '[BLOKIR OTOMATIS KEDALUWARSA] Batch melewati tanggal kedaluwarsa. Diskon dinonaktifkan otomatis; wajib ditarik dan dimusnahkan atau diretur ke pemasok.'
-            : null,
-        })
-        .onConflictDoNothing()
-        .returning({ id: productConditionReports.id });
-      if (insertedExpiredAlert.length > 0) newAlerts++;
-    } else {
-      // Cek apakah tindakan EXECUTED terakhir adalah DISKON/PAJANG DEPAN yang masih aktif sebelum kedaluwarsa
-      const [latestExecuted] = await db
-        .select({ managerDecision: productConditionReports.managerDecision })
-        .from(productConditionReports)
-        .where(
-          and(
-            eq(productConditionReports.batchId, b.batchId),
-            eq(productConditionReports.status, 'EXECUTED'),
-          ),
-        )
-        .orderBy(desc(productConditionReports.executedAt), desc(productConditionReports.createdAt))
-        .limit(1);
-
-      if (
-        latestExecuted &&
-        (latestExecuted.managerDecision === 'DISCOUNT' ||
-          latestExecuted.managerDecision === 'DISPLAY_FRONT')
-      ) {
-        continue;
-      }
-
-      const insertedAlert = await db
-        .insert(productConditionReports)
-        .values({
-          batchId: b.batchId,
-          alertLevel,
-          qtyAtAlert: b.currentQty,
-          daysRemainingAtAlert: daysRemaining,
-          status: 'ALERT_ONLY',
-        })
-        .onConflictDoNothing()
-        .returning({ id: productConditionReports.id });
-      if (insertedAlert.length > 0) newAlerts++;
-    }
+    if (hitCap || rawChunk.length < fetchLimit) break;
   }
 
   return {
-    scannedBatches: expiringBatches.length,
+    scannedBatches,
     newAlerts,
     updatedAlerts,
+    truncated,
   };
 }
 

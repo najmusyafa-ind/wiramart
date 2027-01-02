@@ -13,6 +13,8 @@ import { and, asc, desc, eq, gt, gte, inArray, isNull, ne, notInArray, sql } fro
 import { db } from '@/lib/db/client';
 import {
   admins,
+  auditLogs,
+  categories,
   discountBarcodes,
   discountPolicies,
   employees,
@@ -25,11 +27,15 @@ import {
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { guardProductionTestEmployee } from '@/lib/utils/testAccountServerGuard';
 import { getOffsetDateWib, getTodayWib } from '@/lib/utils/helpers';
+import { canCategoryBePerishable } from '@/lib/utils/expiryPolicy';
 import { isValidCalendarDate } from '@/lib/services/fefoAlertService';
+import { revalidateOrderKatalog } from '@/features/order/katalog.service';
 
 type FefoAlertLevel = (typeof productConditionReports.$inferInsert)['alertLevel'];
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -70,6 +76,7 @@ const GudangPatchProductSchema = z.object({
   costPrice: z.number().nonnegative('HPP tidak boleh negatif').optional(),
   sellingPrice: z.number().positive('Harga jual harus lebih dari 0').optional(),
   stockQty: z.number().int().nonnegative('Stok tidak boleh negatif').optional(),
+  expectedStockQty: z.number().int().optional(),
   isPerishable: z.boolean().optional(),
   perishableType: z.enum(['KONSINYASI', 'BELI_LEPAS']).nullable().optional(),
   expiryDate: NullableExpiryDateSchema.optional(),
@@ -86,7 +93,13 @@ const GudangPatchProductSchema = z.object({
 });
 
 async function authorizeWarehouseEditor(req: NextRequest): Promise<
-  | { ok: true; actorLabel: string; auditAdminId: string }
+  | {
+      ok: true;
+      actorLabel: string;
+      auditAdminId: string;
+      actorType: 'ADMIN' | 'EMPLOYEE';
+      actorId: string;
+    }
   | { ok: false; response: Response }
 > {
   const payload = await verifyJwt(req);
@@ -101,6 +114,8 @@ async function authorizeWarehouseEditor(req: NextRequest): Promise<
 
   let actorLabel = '';
   let auditAdminId: string | null = null;
+  const actorType: 'ADMIN' | 'EMPLOYEE' = payload.role === 'admin' ? 'ADMIN' : 'EMPLOYEE';
+  const actorId = payload.sub;
 
   if (payload.role === 'admin') {
     const adm = await db.query.admins.findFirst({
@@ -143,7 +158,7 @@ async function authorizeWarehouseEditor(req: NextRequest): Promise<
     return { ok: false, response: apiError('Sistem audit admin tidak tersedia', 500) };
   }
 
-  return { ok: true, actorLabel, auditAdminId };
+  return { ok: true, actorLabel, auditAdminId, actorType, actorId };
 }
 
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -387,6 +402,57 @@ export async function PATCH(req: NextRequest, ctx: Context) {
       return { ok: false as const, status: 404, message: 'Produk tidak ditemukan' };
     }
 
+    const effectiveIsPerishable = data.isPerishable ?? existing.isPerishable;
+    const effectiveCategoryId = data.categoryId ?? existing.categoryId;
+    if (
+      data.categoryId !== undefined ||
+      (effectiveIsPerishable && data.isPerishable !== undefined)
+    ) {
+      const [targetCat] = await tx
+        .select({ id: categories.id, name: categories.name })
+        .from(categories)
+        .where(and(eq(categories.id, effectiveCategoryId), isNull(categories.deletedAt)))
+        .limit(1);
+
+      if (!targetCat) {
+        return {
+          ok: false as const,
+          status: data.categoryId !== undefined ? 404 : 400,
+          message: data.categoryId !== undefined ? 'Kategori tidak ditemukan' : 'Kategori tidak valid',
+        };
+      }
+
+      if (
+        effectiveIsPerishable &&
+        (data.isPerishable !== undefined || data.categoryId !== undefined) &&
+        !canCategoryBePerishable(targetCat.name)
+      ) {
+        return {
+          ok: false as const,
+          status: 400,
+          message: 'Kategori non-makanan tidak dapat ditandai sebagai Makanan Harian (Perishable).',
+        };
+      }
+    }
+
+    const isStockUpdateRequested =
+      data.stockQty !== undefined &&
+      (data.expectedStockQty === undefined || data.stockQty !== data.expectedStockQty);
+
+    if (
+      isStockUpdateRequested &&
+      data.expectedStockQty !== undefined &&
+      existing.stockQty !== data.expectedStockQty
+    ) {
+      return {
+        ok: false as const,
+        status: 409,
+        message:
+          `Stok produk telah berubah oleh pengguna/kasir lain (stok sekarang: ${existing.stockQty}). ` +
+          'Muat ulang data gudang, lalu ulangi perubahan stok.',
+      };
+    }
+
     const updateValues: Partial<typeof products.$inferInsert> = { updatedAt: now };
 
     if (data.name !== undefined) {
@@ -432,7 +498,9 @@ export async function PATCH(req: NextRequest, ctx: Context) {
     if (data.sellingPrice !== undefined) updateValues.sellingPrice = data.sellingPrice.toString();
     if (data.isPerishable !== undefined) updateValues.isPerishable = data.isPerishable;
     if (data.perishableType !== undefined) updateValues.perishableType = data.perishableType;
-    if (data.stockQty !== undefined) updateValues.stockQty = data.stockQty;
+    if (isStockUpdateRequested && data.stockQty !== undefined) {
+      updateValues.stockQty = data.stockQty;
+    }
 
     const [updated] = await tx
       .update(products)
@@ -489,7 +557,8 @@ export async function PATCH(req: NextRequest, ctx: Context) {
     }
 
     // 2. Sinkronisasi stock_batches secara aman (multi-batch FEFO preserving) jika stok berubah
-    const stockChanged = data.stockQty !== undefined && data.stockQty !== existing.stockQty;
+    const stockChanged =
+      isStockUpdateRequested && data.stockQty !== undefined && data.stockQty !== existing.stockQty;
     if (stockChanged && data.stockQty !== undefined) {
       const targetQty = data.stockQty;
       const activeBatches = await tx
@@ -671,6 +740,8 @@ export async function PATCH(req: NextRequest, ctx: Context) {
     return apiError(txResult.message, txResult.status);
   }
 
+  revalidateOrderKatalog();
+
   return apiOk({
     message:
       txResult.expiryUpdatedCount > 0
@@ -693,7 +764,12 @@ export async function DELETE(req: NextRequest, ctx: Context) {
   const now = new Date();
   const txResult = await db.transaction(async (tx) => {
     const [existing] = await tx
-      .select({ id: products.id, name: products.name, stockQty: products.stockQty })
+      .select({
+        id: products.id,
+        name: products.name,
+        stockQty: products.stockQty,
+        isActive: products.isActive,
+      })
       .from(products)
       .where(and(eq(products.id, id), isNull(products.deletedAt)))
       .for('update')
@@ -755,12 +831,33 @@ export async function DELETE(req: NextRequest, ctx: Context) {
       });
     }
 
+    await tx.insert(auditLogs).values({
+      tableName: 'products',
+      recordId: id,
+      action: 'SOFT_DELETE',
+      oldValues: JSON.stringify({
+        name: existing.name,
+        stockQty: existing.stockQty,
+        isActive: existing.isActive,
+      }),
+      newValues: JSON.stringify({
+        isActive: false,
+        stockQty: 0,
+        deletedAt: now.toISOString(),
+        actorLabel: auth.actorLabel,
+      }),
+      actorType: auth.actorType,
+      actorId: auth.actorId,
+    });
+
     return { ok: true as const, name: existing.name };
   });
 
   if (!txResult.ok) {
     return apiError(txResult.message, txResult.status);
   }
+
+  revalidateOrderKatalog();
 
   return apiOk({
     message: `Produk "${txResult.name}" berhasil dihapus dari katalog aktif.`,

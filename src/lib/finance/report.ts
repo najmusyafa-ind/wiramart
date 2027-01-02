@@ -559,151 +559,161 @@ export async function ensureFinancialDataIntegrity(): Promise<void> {
 }
 
 export async function getFinancialReport(range: ReportRange): Promise<FinancialReport> {
-
-  // 1) Transaksi: omzet, metode, void + porsi legacy (transaksi tanpa baris transaction_payments)
   const NO_PAYMENT_ROWS = sql`NOT EXISTS (SELECT 1 FROM transaction_payments tp WHERE tp.transaction_id = ${transactions.id})`;
-  const [tx] = await db
-    .select({
-      omzet:       sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED}), 0)`,
-      legacyCash:  sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'CASH' AND ${NO_PAYMENT_ROWS}), 0)`,
-      legacyQris:  sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'QRIS' AND ${NO_PAYMENT_ROWS}), 0)`,
-      txCount:     sql<number>`COUNT(*) FILTER (WHERE ${COMPLETED})`,
-      txCountCash: sql<number>`COUNT(*) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'CASH')`,
-      txCountQris: sql<number>`COUNT(*) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'QRIS')`,
-      voidCount:   sql<number>`COUNT(*) FILTER (WHERE ${transactions.status} = 'VOID')`,
-      voidAmount:  sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${transactions.status} = 'VOID'), 0)`,
-    })
-    .from(transactions)
-    .where(txBase(range));
-
-  // 1b) Pecahan Pembayaran: rincian Cash vs QRIS akurat (mendukung Split Payment)
-  const [paySummary] = await db
-    .select({
-      omzetCash: sql<string>`COALESCE(SUM(${transactionPayments.amount}) FILTER (WHERE ${COMPLETED} AND ${transactionPayments.paymentMethod} = 'CASH'), 0)`,
-      omzetQris: sql<string>`COALESCE(SUM(${transactionPayments.amount}) FILTER (WHERE ${COMPLETED} AND ${transactionPayments.paymentMethod} = 'QRIS'), 0)`,
-    })
-    .from(transactionPayments)
-    .innerJoin(transactions, eq(transactionPayments.transactionId, transactions.id))
-    .where(txBase(range));
-
-  // 2) Item: HPP & laba kotor hanya dari item ber-HPP
-  const [it] = await db
-    .select({
-      salesVerified: sql<string>`COALESCE(SUM(${transactionItems.subtotalSell}) FILTER (WHERE ${HAS_HPP}), 0)`,
-      hppVerified:   sql<string>`COALESCE(SUM(${transactionItems.subtotalCost}) FILTER (WHERE ${HAS_HPP}), 0)`,
-      salesNoHpp:    sql<string>`COALESCE(SUM(${transactionItems.subtotalSell}) FILTER (WHERE ${NO_HPP}), 0)`,
-      unitNoHpp:     sql<number>`COALESCE(SUM(${transactionItems.qty}) FILTER (WHERE ${NO_HPP}), 0)`,
-    })
-    .from(transactionItems)
-    .innerJoin(transactions, eq(transactionItems.transactionId, transactions.id))
-    .where(and(txBase(range), COMPLETED));
-
-  // 3) Biaya operasional (tanggal bisnis WIB, yang belum dihapus)
   const expenseWhere = and(
     isNull(operatingExpenses.deletedAt),
     gte(operatingExpenses.expenseDate, range.startDate),
     lte(operatingExpenses.expenseDate, range.endDate),
   );
-  const expenseByCat = await db
-    .select({
-      category: operatingExpenses.category,
-      total:    sql<string>`SUM(${operatingExpenses.amount})`,
-    })
-    .from(operatingExpenses)
-    .where(expenseWhere)
-    .groupBy(operatingExpenses.category);
-
-  // 4) Rekap harian (3 query terkelompok, digabung di memori)
-  const txDaily = await db
-    .select({
-      day:        WIB_DAY_TX,
-      txCount:    sql<number>`COUNT(*) FILTER (WHERE ${COMPLETED})`,
-      voidCount:  sql<number>`COUNT(*) FILTER (WHERE ${transactions.status} = 'VOID')`,
-      omzet:      sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED}), 0)`,
-      legacyCash: sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'CASH' AND ${NO_PAYMENT_ROWS}), 0)`,
-      legacyQris: sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'QRIS' AND ${NO_PAYMENT_ROWS}), 0)`,
-    })
-    .from(transactions)
-    .where(txBase(range))
-    .groupBy(WIB_DAY_TX);
-
-  // 4b) Pecahan harian metode pembayaran (Split payment aware)
-  const payDaily = await db
-    .select({
-      day:       WIB_DAY_TX,
-      omzetCash: sql<string>`COALESCE(SUM(${transactionPayments.amount}) FILTER (WHERE ${COMPLETED} AND ${transactionPayments.paymentMethod} = 'CASH'), 0)`,
-      omzetQris: sql<string>`COALESCE(SUM(${transactionPayments.amount}) FILTER (WHERE ${COMPLETED} AND ${transactionPayments.paymentMethod} = 'QRIS'), 0)`,
-    })
-    .from(transactionPayments)
-    .innerJoin(transactions, eq(transactionPayments.transactionId, transactions.id))
-    .where(txBase(range))
-    .groupBy(WIB_DAY_TX);
-
-  const itemDaily = await db
-    .select({
-      day:           WIB_DAY_TX,
-      salesVerified: sql<string>`COALESCE(SUM(${transactionItems.subtotalSell}) FILTER (WHERE ${HAS_HPP}), 0)`,
-      hppVerified:   sql<string>`COALESCE(SUM(${transactionItems.subtotalCost}) FILTER (WHERE ${HAS_HPP}), 0)`,
-      salesNoHpp:    sql<string>`COALESCE(SUM(${transactionItems.subtotalSell}) FILTER (WHERE ${NO_HPP}), 0)`,
-    })
-    .from(transactionItems)
-    .innerJoin(transactions, eq(transactionItems.transactionId, transactions.id))
-    .where(and(txBase(range), COMPLETED))
-    .groupBy(WIB_DAY_TX);
-
-  const expenseDaily = await db
-    .select({
-      day:   sql<string>`to_char(${operatingExpenses.expenseDate}, 'YYYY-MM-DD')`,
-      total: sql<string>`SUM(${operatingExpenses.amount})`,
-    })
-    .from(operatingExpenses)
-    .where(expenseWhere)
-    .groupBy(operatingExpenses.expenseDate);
-
-  // 4c) Biaya ATK / Kebutuhan Toko dari Kas Laci shift (100% beban laba toko, 0% potong bagi hasil 50:50)
-  // Kecualikan akun uji/dev/non-operasional baik pada pemilik shift maupun pencatat kas gerak.
-  const shiftOwner = alias(employees, 'shift_owner');
-  const movementActor = alias(employees, 'movement_actor');
-  const biayaAtkDaily = await db
-    .select({
-      day:   WIB_DAY_CASH_MV,
-      total: sql<string>`COALESCE(SUM(${shiftCashMovements.amount}), 0)`,
-    })
-    .from(shiftCashMovements)
-    .innerJoin(shifts, eq(shiftCashMovements.shiftId, shifts.id))
-    .innerJoin(shiftOwner, eq(shifts.employeeId, shiftOwner.id))
-    .innerJoin(movementActor, eq(shiftCashMovements.employeeId, movementActor.id))
-    .where(
-      and(
-        eq(shiftCashMovements.movementType, 'CASH_OUT'),
-        eq(shiftCashMovements.category, 'BIAYA_ATK'),
-        gte(shiftCashMovements.createdAt, range.start),
-        lt(shiftCashMovements.createdAt, range.endExclusive),
-        eq(shiftOwner.isTestAccount, false),
-        notInArray(sql`TRIM(${shiftOwner.nim})`, [...TEST_ACCOUNT_NIMS]),
-        ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${shiftOwner.fullName}) NOT LIKE ${`%${kw}%`}`),
-        eq(movementActor.isTestAccount, false),
-        notInArray(sql`TRIM(${movementActor.nim})`, [...TEST_ACCOUNT_NIMS]),
-        ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${movementActor.fullName}) NOT LIKE ${`%${kw}%`}`),
-      ),
-    )
-    .groupBy(WIB_DAY_CASH_MV);
-
-  // 5) Hari operasional pada BULAN PENUH yang disentuh rentang.
-  //    Dipakai membagi biaya paten 50rb/bulan secara rata ke hari operasional,
-  //    sehingga rentang apa pun (harian/mingguan/bulanan/semester/bebas) konsisten.
   const monthsStart = new Date(`${range.startDate.slice(0, 7)}-01T00:00:00+07:00`);
   const monthsEnd   = new Date(`${firstDayOfNextMonth(range.endDate)}T00:00:00+07:00`);
-  const opDays = await db
-    .select({ day: WIB_DAY_TX })
-    .from(transactions)
-    .where(and(
-      eq(transactions.isTest, false),
-      COMPLETED,
-      gte(transactions.createdAt, monthsStart),
-      lt(transactions.createdAt, monthsEnd),
-    ))
-    .groupBy(WIB_DAY_TX);
+
+  // Wave 1 (5 query paralel — aman terhadap pool max 10): ringkasan & hari operasional
+  const [txRows, paySummaryRows, itRows, expenseByCat, opDays] = await Promise.all([
+    // 1) Transaksi: omzet, metode, void + porsi legacy (transaksi tanpa baris transaction_payments)
+    db
+      .select({
+        omzet:       sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED}), 0)`,
+        legacyCash:  sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'CASH' AND ${NO_PAYMENT_ROWS}), 0)`,
+        legacyQris:  sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'QRIS' AND ${NO_PAYMENT_ROWS}), 0)`,
+        txCount:     sql<number>`COUNT(*) FILTER (WHERE ${COMPLETED})`,
+        txCountCash: sql<number>`COUNT(*) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'CASH')`,
+        txCountQris: sql<number>`COUNT(*) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'QRIS')`,
+        voidCount:   sql<number>`COUNT(*) FILTER (WHERE ${transactions.status} = 'VOID')`,
+        voidAmount:  sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${transactions.status} = 'VOID'), 0)`,
+      })
+      .from(transactions)
+      .where(txBase(range)),
+
+    // 1b) Pecahan Pembayaran: rincian Cash vs QRIS akurat (mendukung Split Payment)
+    db
+      .select({
+        omzetCash: sql<string>`COALESCE(SUM(${transactionPayments.amount}) FILTER (WHERE ${COMPLETED} AND ${transactionPayments.paymentMethod} = 'CASH'), 0)`,
+        omzetQris: sql<string>`COALESCE(SUM(${transactionPayments.amount}) FILTER (WHERE ${COMPLETED} AND ${transactionPayments.paymentMethod} = 'QRIS'), 0)`,
+      })
+      .from(transactionPayments)
+      .innerJoin(transactions, eq(transactionPayments.transactionId, transactions.id))
+      .where(txBase(range)),
+
+    // 2) Item: HPP & laba kotor hanya dari item ber-HPP
+    db
+      .select({
+        salesVerified: sql<string>`COALESCE(SUM(${transactionItems.subtotalSell}) FILTER (WHERE ${HAS_HPP}), 0)`,
+        hppVerified:   sql<string>`COALESCE(SUM(${transactionItems.subtotalCost}) FILTER (WHERE ${HAS_HPP}), 0)`,
+        salesNoHpp:    sql<string>`COALESCE(SUM(${transactionItems.subtotalSell}) FILTER (WHERE ${NO_HPP}), 0)`,
+        unitNoHpp:     sql<number>`COALESCE(SUM(${transactionItems.qty}) FILTER (WHERE ${NO_HPP}), 0)`,
+      })
+      .from(transactionItems)
+      .innerJoin(transactions, eq(transactionItems.transactionId, transactions.id))
+      .where(and(txBase(range), COMPLETED)),
+
+    // 3) Biaya operasional (tanggal bisnis WIB, yang belum dihapus)
+    db
+      .select({
+        category: operatingExpenses.category,
+        total:    sql<string>`SUM(${operatingExpenses.amount})`,
+      })
+      .from(operatingExpenses)
+      .where(expenseWhere)
+      .groupBy(operatingExpenses.category),
+
+    // 5) Hari operasional pada BULAN PENUH yang disentuh rentang.
+    //    Dipakai membagi biaya paten 50rb/bulan secara rata ke hari operasional,
+    //    sehingga rentang apa pun (harian/mingguan/bulanan/semester/bebas) konsisten.
+    db
+      .select({ day: WIB_DAY_TX })
+      .from(transactions)
+      .where(and(
+        eq(transactions.isTest, false),
+        COMPLETED,
+        gte(transactions.createdAt, monthsStart),
+        lt(transactions.createdAt, monthsEnd),
+      ))
+      .groupBy(WIB_DAY_TX),
+  ]);
+
+  const [tx] = txRows;
+  const [paySummary] = paySummaryRows;
+  const [it] = itRows;
+
+  // Wave 2 (5 query paralel — aman terhadap pool max 10): rekap harian
+  const shiftOwner = alias(employees, 'shift_owner');
+  const movementActor = alias(employees, 'movement_actor');
+  const [txDaily, payDaily, itemDaily, expenseDaily, biayaAtkDaily] = await Promise.all([
+    // 4) Rekap harian transaksi
+    db
+      .select({
+        day:        WIB_DAY_TX,
+        txCount:    sql<number>`COUNT(*) FILTER (WHERE ${COMPLETED})`,
+        voidCount:  sql<number>`COUNT(*) FILTER (WHERE ${transactions.status} = 'VOID')`,
+        omzet:      sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED}), 0)`,
+        legacyCash: sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'CASH' AND ${NO_PAYMENT_ROWS}), 0)`,
+        legacyQris: sql<string>`COALESCE(SUM(${transactions.grossAmount}) FILTER (WHERE ${COMPLETED} AND ${transactions.paymentMethod} = 'QRIS' AND ${NO_PAYMENT_ROWS}), 0)`,
+      })
+      .from(transactions)
+      .where(txBase(range))
+      .groupBy(WIB_DAY_TX),
+
+    // 4b) Pecahan harian metode pembayaran (Split payment aware)
+    db
+      .select({
+        day:       WIB_DAY_TX,
+        omzetCash: sql<string>`COALESCE(SUM(${transactionPayments.amount}) FILTER (WHERE ${COMPLETED} AND ${transactionPayments.paymentMethod} = 'CASH'), 0)`,
+        omzetQris: sql<string>`COALESCE(SUM(${transactionPayments.amount}) FILTER (WHERE ${COMPLETED} AND ${transactionPayments.paymentMethod} = 'QRIS'), 0)`,
+      })
+      .from(transactionPayments)
+      .innerJoin(transactions, eq(transactionPayments.transactionId, transactions.id))
+      .where(txBase(range))
+      .groupBy(WIB_DAY_TX),
+
+    db
+      .select({
+        day:           WIB_DAY_TX,
+        salesVerified: sql<string>`COALESCE(SUM(${transactionItems.subtotalSell}) FILTER (WHERE ${HAS_HPP}), 0)`,
+        hppVerified:   sql<string>`COALESCE(SUM(${transactionItems.subtotalCost}) FILTER (WHERE ${HAS_HPP}), 0)`,
+        salesNoHpp:    sql<string>`COALESCE(SUM(${transactionItems.subtotalSell}) FILTER (WHERE ${NO_HPP}), 0)`,
+      })
+      .from(transactionItems)
+      .innerJoin(transactions, eq(transactionItems.transactionId, transactions.id))
+      .where(and(txBase(range), COMPLETED))
+      .groupBy(WIB_DAY_TX),
+
+    db
+      .select({
+        day:   sql<string>`to_char(${operatingExpenses.expenseDate}, 'YYYY-MM-DD')`,
+        total: sql<string>`SUM(${operatingExpenses.amount})`,
+      })
+      .from(operatingExpenses)
+      .where(expenseWhere)
+      .groupBy(operatingExpenses.expenseDate),
+
+    // 4c) Biaya ATK / Kebutuhan Toko dari Kas Laci shift (100% beban laba toko, 0% potong bagi hasil 50:50)
+    // Kecualikan akun uji/dev/non-operasional baik pada pemilik shift maupun pencatat kas gerak.
+    db
+      .select({
+        day:   WIB_DAY_CASH_MV,
+        total: sql<string>`COALESCE(SUM(${shiftCashMovements.amount}), 0)`,
+      })
+      .from(shiftCashMovements)
+      .innerJoin(shifts, eq(shiftCashMovements.shiftId, shifts.id))
+      .innerJoin(shiftOwner, eq(shifts.employeeId, shiftOwner.id))
+      .innerJoin(movementActor, eq(shiftCashMovements.employeeId, movementActor.id))
+      .where(
+        and(
+          eq(shiftCashMovements.movementType, 'CASH_OUT'),
+          eq(shiftCashMovements.category, 'BIAYA_ATK'),
+          gte(shiftCashMovements.createdAt, range.start),
+          lt(shiftCashMovements.createdAt, range.endExclusive),
+          eq(shiftOwner.isTestAccount, false),
+          notInArray(sql`TRIM(${shiftOwner.nim})`, [...TEST_ACCOUNT_NIMS]),
+          ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${shiftOwner.fullName}) NOT LIKE ${`%${kw}%`}`),
+          eq(movementActor.isTestAccount, false),
+          notInArray(sql`TRIM(${movementActor.nim})`, [...TEST_ACCOUNT_NIMS]),
+          ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${movementActor.fullName}) NOT LIKE ${`%${kw}%`}`),
+        ),
+      )
+      .groupBy(WIB_DAY_CASH_MV),
+  ]);
 
   // ── Biaya paten per hari operasional ────────────────────
   const opDaysByMonth = new Map<string, string[]>();

@@ -124,19 +124,106 @@ export function safeJsonParse<T>(str: string | null | undefined, fallback: T): T
 }
 
 // --- API Response Helpers ---
-export function apiOk(data: unknown, meta?: unknown, status = 200): NextResponse {
-  return NextResponse.json({ success: true, data, ...(meta ? { meta } : {}) }, { status });
+export function apiOk<T>(data: T, status?: number): NextResponse;
+export function apiOk<T>(
+  data: T,
+  meta: Record<string, unknown> | undefined,
+  status?: number,
+): NextResponse;
+export function apiOk<T>(
+  data: T,
+  metaOrStatus?: Record<string, unknown> | number,
+  statusArg?: number,
+): NextResponse {
+  if (typeof metaOrStatus === 'number') {
+    return NextResponse.json({ success: true, data }, { status: metaOrStatus });
+  }
+  const status = statusArg ?? 200;
+  return NextResponse.json(
+    {
+      success: true,
+      data,
+      ...(metaOrStatus !== undefined ? { meta: metaOrStatus } : {}),
+    },
+    { status },
+  );
 }
 
+export function apiError(message: unknown, status?: number): NextResponse;
 export function apiError(
   message: unknown,
-  code?: string,
-  status = 400,
+  code: string | undefined,
+  status: number,
+  details?: unknown,
+): NextResponse;
+export function apiError(
+  message: unknown,
+  codeOrStatus?: string | number,
+  statusArg?: number,
   details?: unknown,
 ): NextResponse {
+  if (typeof codeOrStatus === 'number') {
+    return NextResponse.json({ success: false, error: message }, { status: codeOrStatus });
+  }
+  const code = typeof codeOrStatus === 'string' && codeOrStatus.length > 0 ? codeOrStatus : undefined;
+  const status = statusArg ?? 400;
   return NextResponse.json(
-    { success: false, error: message, ...(code ? { code } : {}), ...(details ? { details } : {}) },
+    {
+      success: false,
+      error: message,
+      ...(code ? { code } : {}),
+      ...(details !== undefined ? { details } : {}),
+    },
     { status },
+  );
+}
+
+// --- Image Magic Bytes Validator ---
+/**
+ * Validasi magic bytes gambar (hanya JPEG, PNG, WebP).
+ * Menurunkan ekstensi dan Content-Type dari byte asli, bukan header MIME klien.
+ */
+export function validateImageMagicBytes(
+  buf: Uint8Array,
+): { ext: 'jpg' | 'png' | 'webp'; contentType: string } {
+  if (buf.length < 12) {
+    throw new AppError(
+      'INVALID_IMAGE_FILE',
+      'Format file tidak didukung. Gunakan JPG, PNG, atau WebP yang valid.',
+      422,
+    );
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: 'jpg', contentType: 'image/jpeg' };
+  }
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { ext: 'png', contentType: 'image/png' };
+  }
+  if (
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return { ext: 'webp', contentType: 'image/webp' };
+  }
+  throw new AppError(
+    'INVALID_IMAGE_FILE',
+    'Format file tidak didukung. Gunakan JPG, PNG, atau WebP yang valid.',
+    422,
   );
 }
 

@@ -7,7 +7,7 @@
 
 import { type NextRequest } from 'next/server';
 import { getBuyerSessionFromRequest } from '@/lib/utils/auth';
-import { apiOk, apiError, AppError } from '@/lib/utils/helpers';
+import { apiOk, apiError, AppError, validateImageMagicBytes } from '@/lib/utils/helpers';
 import { buyerUploadLimiter } from '@/lib/utils/rate-limit';
 import { expireDueOrders } from '@/features/order/pesanan.service';
 import { assertActiveBuyer } from '@/features/order/buyer.repository';
@@ -26,27 +26,6 @@ function getStorageClient() {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new AppError('CONFIG_ERROR', 'Supabase belum dikonfigurasi.', 500);
   return createClient(url, key, { auth: { persistSession: false } });
-}
-
-// Magic-bytes validator: hanya JPEG, PNG, WebP — turunkan ext & Content-Type dari byte asli
-function validateImageMagicBytes(buf: Uint8Array): { ext: 'jpg' | 'png' | 'webp'; contentType: string } {
-  if (buf.length < 12) {
-    throw new AppError('INVALID_FORMAT', 'Format tidak didukung. Gunakan JPG, PNG, atau WebP.', 422);
-  }
-  const h = buf;
-  if (h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff) {
-    return { ext: 'jpg', contentType: 'image/jpeg' };
-  }
-  if (h[0] === 0x89 && h[1] === 0x50 && h[2] === 0x4e && h[3] === 0x47) {
-    return { ext: 'png', contentType: 'image/png' };
-  }
-  if (
-    String.fromCharCode(h[0], h[1], h[2], h[3]) === 'RIFF' &&
-    String.fromCharCode(h[8], h[9], h[10], h[11]) === 'WEBP'
-  ) {
-    return { ext: 'webp', contentType: 'image/webp' };
-  }
-  throw new AppError('INVALID_FORMAT', 'Format tidak didukung. Gunakan JPG, PNG, atau WebP.', 422);
 }
 
 export async function POST(

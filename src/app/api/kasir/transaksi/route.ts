@@ -30,7 +30,8 @@ import { db } from '@/lib/db/client';
 import { products, transactions, transactionItems, transactionItemBatches, transactionPayments, shifts, stockBatches, suppliers, transactionLogs, discountPolicies, discountBarcodes, employees } from '@/lib/db/schema';
 import { eq, and, isNull, inArray, gte, gt, asc, desc, sql } from 'drizzle-orm';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
-import { getTodayWib } from '@/lib/utils/helpers';
+import { getProductBundleStep, getTodayWib } from '@/lib/utils/helpers';
+import { revalidateOrderKatalog } from '@/features/order/katalog.service';
 import { isCrossSessionPersistedShift } from '@/lib/services/activeShiftService';
 import {
   sortBatchesWithSupplierPriority,
@@ -318,6 +319,7 @@ export async function POST(req: NextRequest) {
         .select({
           id: products.id,
           name: products.name,
+          unit: products.unit,
           costPrice: products.costPrice,
           sellingPrice: products.sellingPrice,
           stockQty: products.stockQty,
@@ -464,13 +466,21 @@ export async function POST(req: NextRequest) {
       return apiError('Tidak ada shift kasir yang aktif. Buka shift terlebih dahulu.', 403);
     }
 
-    // ── Validasi produk & stok (di luar tx — fail fast sebelum masuk DB tx) ──
+    // ── Validasi produk, kelipatan paket & stok (di luar tx — fail fast sebelum masuk DB tx) ──
     for (const item of items) {
       const prod = productRows.find((p) => p.id === item.productId);
       if (!prod) {
         const msg = `Produk tidak ditemukan: ${item.productId}`;
         await logRejected({ employeeId, shiftId: activeShiftId, itemCount: items.length, failedStep: 'PRE_CHECK_PRODUK', reason: msg });
         return apiError(msg, 400);
+      }
+      if (!item.discountPolicyId) {
+        const step = getProductBundleStep(prod.sellingPrice);
+        if (step > 1 && item.qty % step !== 0) {
+          const msg = `Produk "${prod.name}" dijual per paket ${step} ${prod.unit} (kelipatan ${step}).`;
+          await logRejected({ employeeId, shiftId: activeShiftId, itemCount: items.length, failedStep: 'PRE_CHECK_BUNDLE', reason: msg });
+          return apiError(msg, 422);
+        }
       }
       if (prod.stockQty < item.qty) {
         const msg = `Stok "${prod.name}" tidak cukup. Tersisa: ${prod.stockQty}`;
@@ -829,6 +839,7 @@ export async function POST(req: NextRequest) {
           unitSellPrice: string;
         }> = [];
         const supplierAlerts: SupplierTransitionAlert[] = [];
+        const supplierNameCache = new Map<string, string>();
         let actualTotalHpp = 0;
 
         for (const item of itemsByLockOrder) {
@@ -952,7 +963,7 @@ export async function POST(req: NextRequest) {
             discountedBatchIds,
           });
 
-          // Ambil nama supplier hanya bila ada batch supplier luar aktif (zero overhead untuk stok normal)
+          // Ambil nama supplier hanya bila ada batch supplier luar aktif & belum ter-cache (zero overhead untuk stok normal)
           const externalSupplierIds = Array.from(
             new Set(
               sortedBatches
@@ -960,14 +971,21 @@ export async function POST(req: NextRequest) {
                 .filter((sid): sid is string => Boolean(sid)),
             ),
           );
-          const supplierNameMap = new Map<string, string>();
-          if (externalSupplierIds.length > 0) {
+          const missingSupplierIds = externalSupplierIds.filter((sid) => !supplierNameCache.has(sid));
+          if (missingSupplierIds.length > 0) {
             const supRows = await tx
               .select({ id: suppliers.id, name: suppliers.name })
               .from(suppliers)
-              .where(inArray(suppliers.id, externalSupplierIds));
+              .where(inArray(suppliers.id, missingSupplierIds));
             for (const s of supRows) {
-              supplierNameMap.set(s.id, s.name);
+              supplierNameCache.set(s.id, s.name);
+            }
+          }
+          const supplierNameMap = new Map<string, string>();
+          for (const sid of externalSupplierIds) {
+            const cachedName = supplierNameCache.get(sid);
+            if (cachedName) {
+              supplierNameMap.set(sid, cachedName);
             }
           }
 
@@ -1233,6 +1251,8 @@ export async function POST(req: NextRequest) {
     if (!result) {
       return apiError('Transaksi gagal. Silakan coba lagi.', 500);
     }
+
+    revalidateOrderKatalog();
 
     return apiOk(
       {

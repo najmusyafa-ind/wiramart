@@ -11,7 +11,7 @@
 import bcrypt from 'bcryptjs';
 import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
 
 import { AppError } from '@/lib/utils/helpers';
 
@@ -231,12 +231,63 @@ export async function requireAuth(): Promise<TokenPayload> {
   return session;
 }
 
+const ADMIN_UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Verifikasi live ke DB bahwa akun admin masih aktif & belum soft-deleted.
+ * Menggunakan dynamic import DB agar pure unit test (tanpa DATABASE_URL) tetap aman saat import auth.ts.
+ */
+export async function assertActiveAdmin(
+  adminId: string,
+): Promise<{ id: string; role: AdminRole }> {
+  if (!ADMIN_UUID_REGEX.test(adminId)) {
+    throw new AppError(
+      'FORBIDDEN',
+      'Sesi admin tidak aktif atau sudah dinonaktifkan.',
+      403,
+    );
+  }
+
+  const [{ db }, { admins }, { and, eq, isNull }] = await Promise.all([
+    import('@/lib/db/client'),
+    import('@/lib/db/schema'),
+    import('drizzle-orm'),
+  ]);
+
+  const [row] = await db
+    .select({ id: admins.id, role: admins.role })
+    .from(admins)
+    .where(
+      and(
+        eq(admins.id, adminId),
+        eq(admins.isActive, true),
+        isNull(admins.deletedAt),
+      ),
+    )
+    .limit(1);
+
+  if (!row) {
+    throw new AppError(
+      'FORBIDDEN',
+      'Sesi admin tidak aktif atau sudah dinonaktifkan.',
+      403,
+    );
+  }
+
+  return {
+    id: row.id,
+    role: row.role === 'MANAGER' ? 'MANAGER' : 'ADMIN_SHIFT',
+  };
+}
+
 export async function requireAdmin(): Promise<AdminTokenPayload> {
   const session = await getAdminSession();
   if (!session) {
     throw new AppError('FORBIDDEN', 'Akses ditolak. Hanya Admin/Manager yang dapat melakukan ini.', 403);
   }
-  return session;
+  const active = await assertActiveAdmin(session.sub);
+  return { ...session, adminRole: active.role };
 }
 
 export async function requireManager(): Promise<AdminTokenPayload> {
@@ -290,25 +341,26 @@ export async function verifyJwt(req: NextRequest): Promise<TokenPayload | null> 
 
   for (const cookieName of cookieOrder) {
     const payload = await tryCookie(cookieName);
-    if (payload) return payload;
+    if (!payload) continue;
+    if (payload.role === 'admin') {
+      try {
+        const active = await assertActiveAdmin(payload.sub);
+        return { ...payload, adminRole: active.role };
+      } catch (err) {
+        if (err instanceof AppError && err.statusCode === 403) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    return payload;
   }
 
   return null;
 }
 
-/**
- * apiOk / apiError — definisi lokal untuk backward-compat dengan semua API routes.
- * Route memanggil: apiError('pesan', 401) dan apiOk({ data })
- * JANGAN re-export dari helpers.ts karena signature helpers berbeda.
- */
-
-export function apiOk(data: unknown, status = 200): NextResponse {
-  return NextResponse.json({ success: true, data }, { status });
-}
-
-export function apiError(message: unknown, status = 400): NextResponse {
-  return NextResponse.json({ success: false, error: message }, { status });
-}
+// Re-export unified apiOk / apiError dari helpers.ts (SSOT dengan overload ketat)
+export { apiOk, apiError } from '@/lib/utils/helpers';
 
 // =============================================================
 // BUYER AUTH — Cookie sk_buyer (path=/order, 7 hari)

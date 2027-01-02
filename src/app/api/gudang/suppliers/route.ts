@@ -12,6 +12,7 @@ import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export async function GET(req: NextRequest) {
   const payload = await verifyJwt(req);
@@ -29,7 +30,8 @@ export async function GET(req: NextRequest) {
       })
       .from(suppliers)
       .where(and(eq(suppliers.isActive, true), isNull(suppliers.deletedAt)))
-      .orderBy(asc(suppliers.name));
+      .orderBy(asc(suppliers.name))
+      .limit(500);
 
     return apiOk(list);
   } catch (error) {

@@ -13,15 +13,11 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function GET(req: NextRequest) {
-  // Verifikasi Authorization jika cron secret disetel
+  // Verifikasi Authorization wajib (fail-closed di semua environment)
   const authHeader = req.headers.get('authorization');
   const cronSecret = process.env.CRON_SECRET;
 
-  if (process.env.NODE_ENV === 'production') {
-    if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
-      return apiError('Unauthorized Cron Request', 401);
-    }
-  } else if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
     return apiError('Unauthorized Cron Request', 401);
   }
 

@@ -224,6 +224,10 @@ export const shifts = pgTable(
       .where(sql`${table.status} = 'ACTIVE'`),
     index('idx_shifts_employee').on(table.employeeId, table.createdAt),
     index('idx_shifts_clock_in').on(table.clockIn.desc()),
+    index('idx_shifts_employee_clock_in').on(table.employeeId, table.clockIn.desc()),
+    index('idx_shifts_active_open')
+      .on(table.clockIn.desc())
+      .where(sql`${table.status} = 'ACTIVE' AND ${table.clockOut} IS NULL`),
   ],
 );
 
@@ -297,6 +301,14 @@ export const products = pgTable(
     uniqueIndex('idx_products_barcode_active_unique')
       .on(table.barcode)
       .where(sql`${table.barcode} IS NOT NULL AND ${table.deletedAt} IS NULL`),
+    index('idx_products_active_category_name')
+      .on(table.categoryId, table.name)
+      .where(sql`${table.isActive} = true AND ${table.deletedAt} IS NULL`),
+    index('idx_products_perishable_sweep')
+      .on(table.updatedAt)
+      .where(
+        sql`${table.isPerishable} = true AND ${table.isActive} = true AND ${table.deletedAt} IS NULL AND ${table.stockQty} > 0`,
+      ),
     // Catatan Fase 0.3: idx_products_category dan idx_products_active ada di deklarasi lama
     // tetapi TIDAK ada di produksi.
   ],
@@ -385,6 +397,12 @@ export const transactions = pgTable(
     uniqueIndex('idx_trx_employee_idempotency')
       .on(table.employeeId, table.idempotencyKey)
       .where(sql`${table.idempotencyKey} IS NOT NULL`),
+    index('idx_trx_real_created_status')
+      .on(table.createdAt, table.status)
+      .where(sql`${table.isTest} = false`),
+    index('idx_trx_shift_completed_real')
+      .on(table.shiftId, table.paymentMethod)
+      .where(sql`${table.status} = 'COMPLETED' AND ${table.isTest} = false`),
   ],
 );
 
@@ -686,6 +704,9 @@ export const shiftCashMovements = pgTable(
   (table) => [
     index('idx_shift_cash_movements_shift').on(table.shiftId),
     index('idx_shift_cash_movements_type_created').on(table.movementType, table.createdAt),
+    index('idx_shift_cash_movements_atk_created')
+      .on(table.createdAt, table.shiftId)
+      .where(sql`${table.movementType} = 'CASH_OUT' AND ${table.category} = 'BIAYA_ATK'`),
   ],
 );
 
@@ -810,6 +831,9 @@ export const stockBatches = pgTable(
     index('idx_stock_batches_expiry_alert').on(table.expiryDate, table.currentQty),
     index('idx_stock_batches_receive_item').on(table.receiveItemId),
     index('idx_stock_batches_supplier').on(table.supplierId),
+    index('idx_stock_batches_active_expiry')
+      .on(table.expiryDate, table.id)
+      .where(sql`${table.currentQty} > 0 AND ${table.expiryDate} IS NOT NULL`),
   ],
 );
 
@@ -1283,6 +1307,9 @@ export const stockReceiveDrafts = pgTable(
     index('idx_stock_receive_drafts_status').on(table.status, table.createdAt.desc()),
     index('idx_stock_receive_drafts_emp').on(table.createdByEmployeeId),
     index('idx_stock_receive_drafts_supplier').on(table.supplierId),
+    index('idx_stock_receive_drafts_submitted_due')
+      .on(table.submittedAt)
+      .where(sql`${table.status} = 'SUBMITTED' AND ${table.deletedAt} IS NULL`),
   ],
 );
 
@@ -1401,6 +1428,10 @@ export const discountPolicies = pgTable(
   (table) => [
     index('idx_discount_policies_prod').on(table.productId, table.isActive),
     index('idx_discount_policies_batch').on(table.batchId),
+    index('idx_discount_policies_active_valid')
+      .on(table.validUntil, table.productId)
+      .where(sql`${table.isActive} = true`),
+    index('idx_discount_policies_report').on(table.conditionReportId),
   ],
 );
 

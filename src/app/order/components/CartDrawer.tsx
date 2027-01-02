@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { X, Trash2, Plus, Minus, ShoppingBag, ArrowRight, Info } from 'lucide-react';
 import { useCart } from '@/features/order/cart.context';
+import { getProductBundleStep } from '@/lib/utils/helpers';
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -193,7 +194,7 @@ export default function CartDrawer() {
             </div>
           ) : (
             items.map((item) => {
-              const bundleStep = item.price === 250 ? 2 : 1;
+              const bundleStep = getProductBundleStep(item.price);
               const itemTotal = item.price * item.quantity;
               const formattedItemTotal = new Intl.NumberFormat('id-ID', {
                 style: 'currency',
@@ -208,8 +209,8 @@ export default function CartDrawer() {
                     <div className="pwa-drawer-item-sub">
                       {formattedItemTotal}{' '}
                       <span style={{ fontSize: 12, color: 'var(--pwa-text-muted)', fontWeight: 400 }}>
-                        {bundleStep === 2
-                          ? `(@ Rp ${(item.price * 2).toLocaleString('id-ID')} / 2 pcs)`
+                        {bundleStep > 1
+                          ? `(@ Rp ${(item.price * bundleStep).toLocaleString('id-ID')} / ${bundleStep} ${item.unit || 'pcs'})`
                           : `(@ Rp ${item.price.toLocaleString('id-ID')})`}
                       </span>
                     </div>

@@ -50,6 +50,38 @@ interface SupplierItem {
   name: string;
 }
 
+interface TitipanSnapshot {
+  todayEntries: ConsignmentItem[];
+  carryoverEntries: ConsignmentItem[];
+  products: CatalogProduct[];
+  suppliers: SupplierItem[];
+}
+
+type TitipanFetchResult =
+  | { ok: true; data: TitipanSnapshot }
+  | { ok: false; error: string };
+
+async function fetchTitipanSnapshot(signal?: AbortSignal): Promise<TitipanFetchResult> {
+  const res = await fetch('/api/kasir/titipan', { cache: 'no-store', signal });
+  const json = (await res.json()) as {
+    success?: boolean;
+    error?: string;
+    data?: Partial<TitipanSnapshot>;
+  };
+  if (!res.ok || !json.success) {
+    return { ok: false, error: json.error ?? 'Gagal memuat Titipan Harian.' };
+  }
+  return {
+    ok: true,
+    data: {
+      todayEntries: json.data?.todayEntries ?? [],
+      carryoverEntries: json.data?.carryoverEntries ?? [],
+      products: json.data?.products ?? [],
+      suppliers: json.data?.suppliers ?? [],
+    },
+  };
+}
+
 interface TitipanHarianModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -98,16 +130,15 @@ function TitipanHarianBody({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/kasir/titipan', { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        setError(json.error ?? 'Gagal memuat Titipan Harian.');
+      const result = await fetchTitipanSnapshot();
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
-      setTodayEntries(json.data.todayEntries ?? []);
-      setCarryoverEntries(json.data.carryoverEntries ?? []);
-      setProducts(json.data.products ?? []);
-      setSuppliers(json.data.suppliers ?? []);
+      setTodayEntries(result.data.todayEntries);
+      setCarryoverEntries(result.data.carryoverEntries);
+      setProducts(result.data.products);
+      setSuppliers(result.data.suppliers);
     } catch {
       setError('Gagal terhubung ke server.');
     } finally {
@@ -116,7 +147,34 @@ function TitipanHarianBody({
   }
 
   useEffect(() => {
-    void loadData();
+    const controller = new AbortController();
+
+    fetchTitipanSnapshot(controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+        setTodayEntries(result.data.todayEntries);
+        setCarryoverEntries(result.data.carryoverEntries);
+        setProducts(result.data.products);
+        setSuppliers(result.data.suppliers);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setError('Gagal terhubung ke server.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
   }, []);
 
   const filteredProducts = useMemo(() => {

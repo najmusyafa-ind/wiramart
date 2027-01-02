@@ -5,7 +5,7 @@
 // ke chiller untuk besok (expiryDate >= todayWib).
 // =============================================================
 
-import { and, eq, gt, gte, inArray, isNull, lt } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import {
   admins,
@@ -135,67 +135,78 @@ export async function sweepExpiredPerishableProducts(
   let sweptCount = 0;
 
   await db.transaction(async (tx) => {
-    for (const item of toSweep) {
-      const [locked] = await tx
-        .select({
-          id: products.id,
-          stockQty: products.stockQty,
-          unit: products.unit,
-          perishableType: products.perishableType,
-        })
-        .from(products)
-        .where(
-          and(
-            eq(products.id, item.id),
-            eq(products.isPerishable, true),
-            eq(products.isActive, true),
-            isNull(products.deletedAt),
-            gt(products.stockQty, 0),
-          ),
-        )
-        .limit(1)
-        .for('update');
+    const sortedIds = [...new Set(toSweep.map((item) => item.id))].sort();
+    if (sortedIds.length === 0) return;
 
-      if (!locked) continue;
+    // 1. Kunci baris produk secara deterministik (ORDER BY id ASC FOR UPDATE, anti-deadlock)
+    const lockedProducts = await tx
+      .select({
+        id: products.id,
+        stockQty: products.stockQty,
+        unit: products.unit,
+        perishableType: products.perishableType,
+      })
+      .from(products)
+      .where(
+        and(
+          inArray(products.id, sortedIds),
+          eq(products.isPerishable, true),
+          eq(products.isActive, true),
+          isNull(products.deletedAt),
+          gt(products.stockQty, 0),
+        ),
+      )
+      .orderBy(asc(products.id))
+      .for('update');
 
-      const [protectedBatch] = await tx
-        .select({ id: stockBatches.id })
-        .from(stockBatches)
-        .where(
-          and(
-            eq(stockBatches.productId, locked.id),
-            gt(stockBatches.currentQty, 0),
-            gte(stockBatches.expiryDate, todayWib),
-          ),
-        )
-        .limit(1);
+    if (lockedProducts.length === 0) return;
 
-      if (protectedBatch) continue;
+    // 2. Re-validasi batch chiller terlindungi (expiryDate >= todayWib) dalam 1 query
+    const lockedIds = lockedProducts.map((p) => p.id);
+    const protectedRows = await tx
+      .selectDistinct({ productId: stockBatches.productId })
+      .from(stockBatches)
+      .where(
+        and(
+          inArray(stockBatches.productId, lockedIds),
+          gt(stockBatches.currentQty, 0),
+          gte(stockBatches.expiryDate, todayWib),
+        ),
+      );
 
+    const protectedSet = new Set(protectedRows.map((r) => r.productId));
+    const eligible = lockedProducts.filter((p) => !protectedSet.has(p.id));
+    if (eligible.length === 0) return;
+
+    const eligibleIds = eligible.map((p) => p.id);
+
+    // 3. Bulk UPDATE products -> stockQty = 0
+    await tx
+      .update(products)
+      .set({ stockQty: 0, updatedAt: now })
+      .where(inArray(products.id, eligibleIds));
+
+    // 4. Bulk UPDATE stockBatches -> currentQty = 0
+    await tx
+      .update(stockBatches)
+      .set({ currentQty: 0, updatedAt: now })
+      .where(
+        and(
+          inArray(stockBatches.productId, eligibleIds),
+          gt(stockBatches.currentQty, 0),
+        ),
+      );
+
+    // 5. Bulk INSERT audit trail stockAdjustments
+    const adjustmentRows = eligible.map((locked) => {
       const qtyBefore = locked.stockQty;
       const typeLabel = locked.perishableType || 'KONSINYASI';
-
-      await tx
-        .update(products)
-        .set({ stockQty: 0, updatedAt: now })
-        .where(eq(products.id, locked.id));
-
-      await tx
-        .update(stockBatches)
-        .set({ currentQty: 0, updatedAt: now })
-        .where(
-          and(
-            eq(stockBatches.productId, locked.id),
-            gt(stockBatches.currentQty, 0),
-          ),
-        );
-
       const reason =
         options.reasonMode === 'AUTO_CRON_MIDNIGHT'
           ? `[AUTO-CRON-MIDNIGHT] Sapu otomatis sisa Makanan Harian (${typeLabel}). Sisa hari sebelumnya dibersihkan (${qtyBefore} ${locked.unit}).`
           : `[AUTO-RESET-HARIAN] Sisa Makanan Harian (${typeLabel}) dari hari sebelumnya di-reset otomatis saat pergantian hari (${qtyBefore} ${locked.unit}).`;
 
-      await tx.insert(stockAdjustments).values({
+      return {
         productId: locked.id,
         qtyBefore,
         qtyAfter: 0,
@@ -203,10 +214,11 @@ export async function sweepExpiredPerishableProducts(
         reason,
         adjustedByAdminId: adminRow.id,
         createdAt: now,
-      });
+      };
+    });
 
-      sweptCount += 1;
-    }
+    await tx.insert(stockAdjustments).values(adjustmentRows);
+    sweptCount = eligible.length;
   });
 
   return sweptCount;

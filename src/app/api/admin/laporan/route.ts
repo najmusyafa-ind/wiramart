@@ -25,6 +25,7 @@ import { TEST_ACCOUNT_NAME_KEYWORDS, TEST_ACCOUNT_NIMS } from '@/lib/utils/testA
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 const SQL_IN_CHUNK_SIZE = 1_500;
 
@@ -67,73 +68,186 @@ export async function GET(req: NextRequest) {
     const s = report.summary;
     const monthly = summarizeDailyByMonth(report.daily);
 
-    // ── Top 15 produk terlaris (COMPLETED, bukan data uji) ──────
-    const topProducts = await db
-      .select({
-        productName:  transactionItems.productNameSnapshot,
-        totalQty:     sql<number>`SUM(${transactionItems.qty})`,
-        totalRevenue: sql<string>`SUM(${transactionItems.subtotalSell})`,
-      })
-      .from(transactionItems)
-      .innerJoin(transactions, eq(transactionItems.transactionId, transactions.id))
-      .where(
-        and(
-          eq(transactions.status, 'COMPLETED'),
-          eq(transactions.isTest, false),
-          gte(transactions.createdAt, range.start),
-          lt(transactions.createdAt, range.endExclusive),
-        ),
-      )
-      .groupBy(transactionItems.productNameSnapshot)
-      .orderBy(sql`SUM(${transactionItems.qty}) DESC`)
-      .limit(15);
-
-    // ── Transaksi terbaru periode ini (hingga 100 transaksi), bukan data uji ──
-    const recentTransactions = await db
-      .select({
-        id:            transactions.id,
-        invoiceNumber: transactions.invoiceNumber,
-        paymentMethod: transactions.paymentMethod,
-        status:        transactions.status,
-        grossAmount:   transactions.grossAmount,
-        cashReceived:  transactions.cashReceived,
-        changeAmount:  transactions.changeAmount,
-        voidReason:    transactions.voidReason,
-        voidedAt:      transactions.voidedAt,
-        createdAt:     transactions.createdAt,
-        employeeName:  employees.fullName,
-        employeeId:    employees.id,
-      })
-      .from(transactions)
-      .innerJoin(employees, eq(transactions.employeeId, employees.id))
-      .where(
-        and(
-          eq(transactions.isTest, false),
-          gte(transactions.createdAt, range.start),
-          lt(transactions.createdAt, range.endExclusive),
-        ),
-      )
-      .orderBy(sql`${transactions.createdAt} DESC`)
-      .limit(100);
-
-    // ── Pecahan pembayaran (Split Payment) ──
-    const txIds = recentTransactions.map((t) => t.id);
-    const recentPayments: Array<{
-      transactionId: string;
-      paymentMethod: string;
-      amount: string;
-    }> = [];
-    for (const idChunk of chunkArray(txIds)) {
-      const payChunk = await db
+    // Stage 2 (3 query paralel): Top produk, transaksi terbaru, dan daftar shift
+    const [topProducts, recentTransactions, shiftList] = await Promise.all([
+      // ── Top 15 produk terlaris (COMPLETED, bukan data uji) ──────
+      db
         .select({
-          transactionId: transactionPayments.transactionId,
-          paymentMethod: transactionPayments.paymentMethod,
-          amount:        transactionPayments.amount,
+          productName:  transactionItems.productNameSnapshot,
+          totalQty:     sql<number>`SUM(${transactionItems.qty})`,
+          totalRevenue: sql<string>`SUM(${transactionItems.subtotalSell})`,
         })
-        .from(transactionPayments)
-        .where(inArray(transactionPayments.transactionId, idChunk));
-      recentPayments.push(...payChunk);
-    }
+        .from(transactionItems)
+        .innerJoin(transactions, eq(transactionItems.transactionId, transactions.id))
+        .where(
+          and(
+            eq(transactions.status, 'COMPLETED'),
+            eq(transactions.isTest, false),
+            gte(transactions.createdAt, range.start),
+            lt(transactions.createdAt, range.endExclusive),
+          ),
+        )
+        .groupBy(transactionItems.productNameSnapshot)
+        .orderBy(sql`SUM(${transactionItems.qty}) DESC`)
+        .limit(15),
+
+      // ── Transaksi terbaru periode ini (hingga 100 transaksi), bukan data uji ──
+      db
+        .select({
+          id:            transactions.id,
+          invoiceNumber: transactions.invoiceNumber,
+          paymentMethod: transactions.paymentMethod,
+          status:        transactions.status,
+          grossAmount:   transactions.grossAmount,
+          cashReceived:  transactions.cashReceived,
+          changeAmount:  transactions.changeAmount,
+          voidReason:    transactions.voidReason,
+          voidedAt:      transactions.voidedAt,
+          createdAt:     transactions.createdAt,
+          employeeName:  employees.fullName,
+          employeeId:    employees.id,
+        })
+        .from(transactions)
+        .innerJoin(employees, eq(transactions.employeeId, employees.id))
+        .where(
+          and(
+            eq(transactions.isTest, false),
+            gte(transactions.createdAt, range.start),
+            lt(transactions.createdAt, range.endExclusive),
+          ),
+        )
+        .orderBy(sql`${transactions.createdAt} DESC`)
+        .limit(100),
+
+      // ── Shift dalam periode (hingga 1.000 shift agar periode Oktober+November/Keseluruhan tercakup penuh) ──
+      db
+        .select({
+          shiftId:            shifts.id,
+          clockIn:            shifts.clockIn,
+          clockOut:           shifts.clockOut,
+          status:             shifts.status,
+          modalAwal:          shifts.modalAwal,
+          actualCash:         shifts.actualCash,
+          notes:              shifts.notes,
+          cashBreakdownOpen:  shifts.cashBreakdownOpen,
+          cashBreakdownClose: shifts.cashBreakdownClose,
+          serahTerimaDiff:    shifts.serahTerimaDiff,
+          auditFlags:         shifts.auditFlags,
+          kasirName:          employees.fullName,
+          kasirNim:           employees.nim,
+        })
+        .from(shifts)
+        .innerJoin(employees, eq(shifts.employeeId, employees.id))
+        .where(
+          and(
+            gte(shifts.clockIn, range.start),
+            lt(shifts.clockIn, range.endExclusive),
+            eq(employees.isTestAccount, false),
+            notInArray(sql`TRIM(${employees.nim})`, [...TEST_ACCOUNT_NIMS]),
+            ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${employees.fullName}) NOT LIKE ${`%${kw}%`}`),
+          ),
+        )
+        .orderBy(sql`${shifts.clockIn} DESC`)
+        .limit(1000),
+    ]);
+
+    const txIds = recentTransactions.map((t) => t.id);
+    const shiftIds = shiftList.map((sh) => sh.shiftId);
+
+    // Stage 3 (paralel, puncak <= 4 koneksi): pecahan pembayaran & rincian kas shift
+    const loadRecentPayments = async () => {
+      const rows: Array<{
+        transactionId: string;
+        paymentMethod: string;
+        amount: string;
+      }> = [];
+      for (const idChunk of chunkArray(txIds)) {
+        const payChunk = await db
+          .select({
+            transactionId: transactionPayments.transactionId,
+            paymentMethod: transactionPayments.paymentMethod,
+            amount:        transactionPayments.amount,
+          })
+          .from(transactionPayments)
+          .where(inArray(transactionPayments.transactionId, idChunk));
+        rows.push(...payChunk);
+      }
+      return rows;
+    };
+
+    const loadShiftCashDetails = async () => {
+      const cashOutMap = new Map<string, number>();
+      const cashInMap  = new Map<string, number>();
+      const salesMap   = new Map<string, number>();
+
+      for (const idChunk of chunkArray(shiftIds)) {
+        const [movements, splitCashSales, directCashSales] = await Promise.all([
+          db
+            .select({
+              shiftId: shiftCashMovements.shiftId,
+              movementType: shiftCashMovements.movementType,
+              total: sql<string>`COALESCE(SUM(${shiftCashMovements.amount}), 0)`,
+            })
+            .from(shiftCashMovements)
+            .where(inArray(shiftCashMovements.shiftId, idChunk))
+            .groupBy(shiftCashMovements.shiftId, shiftCashMovements.movementType),
+          db
+            .select({
+              shiftId: transactions.shiftId,
+              total: sql<string>`COALESCE(SUM(${transactionPayments.amount}), 0)`,
+            })
+            .from(transactionPayments)
+            .innerJoin(transactions, eq(transactionPayments.transactionId, transactions.id))
+            .where(
+              and(
+                inArray(transactions.shiftId, idChunk),
+                eq(transactions.status, 'COMPLETED'),
+                eq(transactionPayments.paymentMethod, 'CASH'),
+                eq(transactions.isTest, false),
+              ),
+            )
+            .groupBy(transactions.shiftId),
+          db
+            .select({
+              shiftId: transactions.shiftId,
+              total: sql<string>`COALESCE(SUM(${transactions.grossAmount}), 0)`,
+            })
+            .from(transactions)
+            .where(
+              and(
+                inArray(transactions.shiftId, idChunk),
+                eq(transactions.status, 'COMPLETED'),
+                eq(transactions.paymentMethod, 'CASH'),
+                eq(transactions.isTest, false),
+                sql`NOT EXISTS (SELECT 1 FROM transaction_payments tp WHERE tp.transaction_id = transactions.id)`,
+              ),
+            )
+            .groupBy(transactions.shiftId),
+        ]);
+
+        for (const m of movements) {
+          const val = parseFloat(m.total || '0');
+          if (m.movementType === 'CASH_OUT') {
+            cashOutMap.set(m.shiftId, (cashOutMap.get(m.shiftId) ?? 0) + val);
+          } else if (m.movementType === 'CASH_IN') {
+            cashInMap.set(m.shiftId, (cashInMap.get(m.shiftId) ?? 0) + val);
+          }
+        }
+        for (const sc of splitCashSales) {
+          salesMap.set(sc.shiftId, (salesMap.get(sc.shiftId) ?? 0) + parseFloat(sc.total || '0'));
+        }
+        for (const dc of directCashSales) {
+          salesMap.set(dc.shiftId, (salesMap.get(dc.shiftId) ?? 0) + parseFloat(dc.total || '0'));
+        }
+      }
+
+      return { cashOutMap, cashInMap, salesMap };
+    };
+
+    const [
+      recentPayments,
+      { cashOutMap: shiftCashOutMap, cashInMap: shiftCashInMap, salesMap: shiftSalesMap },
+    ] = await Promise.all([loadRecentPayments(), loadShiftCashDetails()]);
 
     const paymentsByTx = new Map<string, typeof recentPayments>();
     for (const p of recentPayments) {
@@ -151,105 +265,6 @@ export async function GET(req: NextRequest) {
         payments: pays,
       };
     });
-
-    // ── Shift dalam periode (hingga 1.000 shift agar periode Oktober+November/Keseluruhan tercakup penuh) ──
-    const shiftList = await db
-      .select({
-        shiftId:            shifts.id,
-        clockIn:            shifts.clockIn,
-        clockOut:           shifts.clockOut,
-        status:             shifts.status,
-        modalAwal:          shifts.modalAwal,
-        actualCash:         shifts.actualCash,
-        notes:              shifts.notes,
-        cashBreakdownOpen:  shifts.cashBreakdownOpen,
-        cashBreakdownClose: shifts.cashBreakdownClose,
-        serahTerimaDiff:    shifts.serahTerimaDiff,
-        auditFlags:         shifts.auditFlags,
-        kasirName:          employees.fullName,
-        kasirNim:           employees.nim,
-      })
-      .from(shifts)
-      .innerJoin(employees, eq(shifts.employeeId, employees.id))
-      .where(
-        and(
-          gte(shifts.clockIn, range.start),
-          lt(shifts.clockIn, range.endExclusive),
-          eq(employees.isTestAccount, false),
-          notInArray(sql`TRIM(${employees.nim})`, [...TEST_ACCOUNT_NIMS]),
-          ...TEST_ACCOUNT_NAME_KEYWORDS.map((kw) => sql`LOWER(${employees.fullName}) NOT LIKE ${`%${kw}%`}`),
-        ),
-      )
-      .orderBy(sql`${shifts.clockIn} DESC`)
-      .limit(1000);
-
-    const shiftIds = shiftList.map((s) => s.shiftId);
-
-    // Ambil data petty cash & penjualan tunai jika ada shift
-    const shiftCashOutMap = new Map<string, number>();
-    const shiftCashInMap  = new Map<string, number>();
-    const shiftSalesMap   = new Map<string, number>();
-
-    for (const idChunk of chunkArray(shiftIds)) {
-      const [movements, splitCashSales, directCashSales] = await Promise.all([
-        db
-          .select({
-            shiftId: shiftCashMovements.shiftId,
-            movementType: shiftCashMovements.movementType,
-            total: sql<string>`COALESCE(SUM(${shiftCashMovements.amount}), 0)`,
-          })
-          .from(shiftCashMovements)
-          .where(inArray(shiftCashMovements.shiftId, idChunk))
-          .groupBy(shiftCashMovements.shiftId, shiftCashMovements.movementType),
-        db
-          .select({
-            shiftId: transactions.shiftId,
-            total: sql<string>`COALESCE(SUM(${transactionPayments.amount}), 0)`,
-          })
-          .from(transactionPayments)
-          .innerJoin(transactions, eq(transactionPayments.transactionId, transactions.id))
-          .where(
-            and(
-              inArray(transactions.shiftId, idChunk),
-              eq(transactions.status, 'COMPLETED'),
-              eq(transactionPayments.paymentMethod, 'CASH'),
-              eq(transactions.isTest, false),
-            ),
-          )
-          .groupBy(transactions.shiftId),
-        db
-          .select({
-            shiftId: transactions.shiftId,
-            total: sql<string>`COALESCE(SUM(${transactions.grossAmount}), 0)`,
-          })
-          .from(transactions)
-          .where(
-            and(
-              inArray(transactions.shiftId, idChunk),
-              eq(transactions.status, 'COMPLETED'),
-              eq(transactions.paymentMethod, 'CASH'),
-              eq(transactions.isTest, false),
-              sql`NOT EXISTS (SELECT 1 FROM transaction_payments tp WHERE tp.transaction_id = transactions.id)`,
-            ),
-          )
-          .groupBy(transactions.shiftId),
-      ]);
-
-      for (const m of movements) {
-        const val = parseFloat(m.total || '0');
-        if (m.movementType === 'CASH_OUT') {
-          shiftCashOutMap.set(m.shiftId, (shiftCashOutMap.get(m.shiftId) ?? 0) + val);
-        } else if (m.movementType === 'CASH_IN') {
-          shiftCashInMap.set(m.shiftId, (shiftCashInMap.get(m.shiftId) ?? 0) + val);
-        }
-      }
-      for (const sc of splitCashSales) {
-        shiftSalesMap.set(sc.shiftId, (shiftSalesMap.get(sc.shiftId) ?? 0) + parseFloat(sc.total || '0'));
-      }
-      for (const dc of directCashSales) {
-        shiftSalesMap.set(dc.shiftId, (shiftSalesMap.get(dc.shiftId) ?? 0) + parseFloat(dc.total || '0'));
-      }
-    }
 
     return apiOk({
       period: period ?? 'custom',

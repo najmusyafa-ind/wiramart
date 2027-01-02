@@ -4,7 +4,8 @@
 // SECURITY: Tidak pernah expose cost_price (HPP) ke buyer.
 // =============================================================
 
-import { and, eq, gt, isNull, inArray } from 'drizzle-orm';
+import { and, eq, isNull, inArray } from 'drizzle-orm';
+import { revalidateTag, unstable_cache } from 'next/cache';
 import { db } from '@/lib/db/client';
 import { products, categories } from '@/lib/db/schema';
 import { getLowStockThreshold } from '@/lib/services/operationalSettingsService';
@@ -28,21 +29,15 @@ export type KatalogItem = {
 
 // ── Repository (inline — katalog sederhana, tidak perlu file terpisah) ──
 
-/**
- * Ambil semua produk aktif dengan nama kategori.
- * Dipakai oleh GET /api/order/katalog
- * Cache: 30 detik di level API route (Next.js revalidate)
- *
- * SECURITY:
- * - costPrice TIDAK pernah di-select
- * - isPerishable TIDAK pernah di-expose (informasi kompetitif)
- * - Hanya produk isActive=true yang tampil
- */
-export async function getKatalog(): Promise<{
+export type KatalogPayload = {
   items: KatalogItem[];
   lastUpdated: string;
   lowStockThreshold: number;
-}> {
+};
+
+const ORDER_KATALOG_CACHE_TAG = 'order-katalog';
+
+async function fetchKatalogFromDb(): Promise<KatalogPayload> {
   const [rows, lowStockThreshold] = await Promise.all([
     db
       .select({
@@ -90,6 +85,48 @@ export async function getKatalog(): Promise<{
     lastUpdated: new Date().toISOString(),
     lowStockThreshold,
   };
+}
+
+const getCachedKatalog = unstable_cache(
+  fetchKatalogFromDb,
+  [ORDER_KATALOG_CACHE_TAG],
+  {
+    tags: [ORDER_KATALOG_CACHE_TAG],
+    revalidate: 30,
+  },
+);
+
+/**
+ * Ambil semua produk aktif dengan nama kategori.
+ * Dipakai oleh GET /api/order/katalog dan /order SSR.
+ * Cache: 30 detik di Next.js Data Cache (tag: 'order-katalog'), bisa di-invalidate on-demand.
+ *
+ * SECURITY:
+ * - costPrice TIDAK pernah di-select
+ * - isPerishable TIDAK pernah di-expose (informasi kompetitif)
+ * - Hanya produk isActive=true yang tampil
+ */
+export async function getKatalog(): Promise<KatalogPayload> {
+  try {
+    return await getCachedKatalog();
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('incrementalCache')) {
+      return fetchKatalogFromDb();
+    }
+    throw err;
+  }
+}
+
+/**
+ * Invalidasi cache katalog PWA buyer secara on-demand setelah mutasi stok/harga/produk.
+ * Aman dipanggil di luar konteks request Next.js (mis. CLI / unit test).
+ */
+export function revalidateOrderKatalog(): void {
+  try {
+    revalidateTag(ORDER_KATALOG_CACHE_TAG, { expire: 0 });
+  } catch {
+    // Ignore outside Next.js request context (e.g., CLI scripts / unit tests)
+  }
 }
 
 /**

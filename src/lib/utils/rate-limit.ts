@@ -177,6 +177,28 @@ export const kasirAuthLimiter = createRateLimiter(
 );
 
 /**
+ * Gudang login per-IP guard: 60 percobaan / 15 menit / per IP.
+ * Aman untuk jaringan NAT Wi-Fi kampus bersama sekaligus menahan enumerasi NIM massal.
+ */
+export const gudangLoginIpLimiter = createRateLimiter(
+  'auth:gudang-ip',
+  60,
+  15 * 60 * 1000, // 15 menit
+);
+
+/**
+ * Ekstrak alamat IP klien dari header proxy (Vercel / reverse proxy).
+ */
+export function getClientIp(req: { headers: Headers }): string {
+  return (
+    req.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim() ||
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    req.headers.get('x-real-ip')?.trim() ||
+    'unknown'
+  );
+}
+
+/**
  * Pengajuan Pindah Shift (Swap): 3 pengajuan / 7 hari / per NIM
  *
  * KENAPA SANGAT KETAT?

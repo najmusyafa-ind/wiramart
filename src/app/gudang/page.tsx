@@ -655,6 +655,7 @@ function GudangPortalPageContent() {
       barcode: editBarcode.trim() || null,
       unit: editUnit.trim() || 'pcs',
       stockQty: nextStockQty,
+      expectedStockQty: editingProduct.stockQty,
       reason: editReason.trim() || undefined,
     };
 
@@ -674,6 +675,31 @@ function GudangPortalPageContent() {
       });
       const json = (await res.json()) as { success: boolean; error?: string };
       if (!res.ok || !json.success) {
+        if (res.status === 409) {
+          warehouseDataMemCache.clear();
+          const cKey = makeWarehouseCacheKey(activeTab, search);
+          try {
+            const fresh = await fetchWarehouseData(activeTab, search);
+            if (!fresh.redirected && fresh.ok) {
+              applyWarehouseData(fresh.data, cKey);
+              const latest = fresh.data.items.find((p) => p.id === editingProduct.id);
+              if (latest) {
+                setEditingProduct(latest);
+                setEditStockQty(latest.stockQty);
+                setEditError(
+                  `${json.error ?? 'Stok berubah oleh pengguna lain.'} Stok terbaru (${latest.stockQty}) sudah dimuat, silakan cek lalu klik Simpan lagi.`,
+                );
+                return;
+              }
+            }
+          } catch {
+            // fallback ke tutup modal di bawah
+          }
+          setEditingProduct(null);
+          setErrorMsg(json.error ?? 'Stok berubah oleh pengguna lain. Silakan buka ulang produk.');
+          void loadData();
+          return;
+        }
         setEditError(json.error ?? 'Gagal menyimpan perubahan produk.');
         return;
       }

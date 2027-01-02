@@ -14,11 +14,14 @@ import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { products } from '@/lib/db/schema';
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
-import { AppError } from '@/lib/utils/helpers';
+import { AppError, validateImageMagicBytes } from '@/lib/utils/helpers';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
+import { revalidateOrderKatalog } from '@/features/order/katalog.service';
 import sharp from 'sharp';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 // FinOps: terima file asli max 15MB (setelah kompresi akan jauh lebih kecil)
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
@@ -29,9 +32,11 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function POST(req: NextRequest, { params }: Params): Promise<Response> {
   try {
-    // Auth: admin ATAU kasir aktif boleh upload foto
+    // Auth: hanya admin ATAU karyawan (kasir/gudang) aktif yang boleh upload foto
     const payload = await verifyJwt(req);
-    if (!payload) return apiError('Unauthorized', 401);
+    if (!payload || (payload.role !== 'admin' && payload.role !== 'employee')) {
+      return apiError('Unauthorized', 401);
+    }
 
     const { id: productId } = await params;
 
@@ -77,9 +82,12 @@ export async function POST(req: NextRequest, { params }: Params): Promise<Respon
       );
     }
 
-    // ── Kompresi otomatis via Sharp ─────────────────────────
-    // Resize max 800x800 (fit inside, tanpa distorsi) + WebP 82%
+    // ── Validasi magic bytes & kompresi otomatis via Sharp ──
+    // Verifikasi byte asli sebelum diproses Sharp (tolak HTML/SVG/EXE berkedok image/*)
     const rawBuffer = Buffer.from(await fotoFile.arrayBuffer());
+    validateImageMagicBytes(rawBuffer);
+
+    // Resize max 800x800 (fit inside, tanpa distorsi) + WebP 82%
     let compressedBuffer: Buffer;
     try {
       compressedBuffer = await sharp(rawBuffer)
@@ -87,7 +95,7 @@ export async function POST(req: NextRequest, { params }: Params): Promise<Respon
         .webp({ quality: 82 })
         .toBuffer();
     } catch {
-      compressedBuffer = rawBuffer;
+      throw new AppError('INVALID_IMAGE', 'File gambar rusak atau tidak dapat diproses.', 422);
     }
 
     // ── Upload ke Supabase Storage ──────────────────────────
@@ -117,6 +125,8 @@ export async function POST(req: NextRequest, { params }: Params): Promise<Respon
       .update(products)
       .set({ photoUrl, updatedAt: new Date() })
       .where(eq(products.id, productId));
+
+    revalidateOrderKatalog();
 
     const originalKB   = Math.round(fotoFile.size / 1024);
     const compressedKB = Math.round(compressedBuffer.length / 1024);

@@ -32,15 +32,21 @@ import {
   attendances,
   employees,
 } from '@/lib/db/schema';
-import { eq, and, isNull, desc } from 'drizzle-orm';
+import { eq, and, isNull, asc, gte, lt } from 'drizzle-orm';
 import { expireDueOrders } from '@/features/order/pesanan.service';
 import { sweepExpiredPerishableProducts } from '@/lib/services/perishableSweepService';
-import { shouldSkipAutoAlphaForScheduleUpdate } from '@/lib/services/attendanceLatenessService';
+import {
+  getWibDayBounds,
+  pickMatchingScheduleSlot,
+  shouldSkipAutoAlphaForScheduleUpdate,
+} from '@/lib/services/attendanceLatenessService';
 
 // Tipe literal enum hari dari skema DB
 type DayOfWeek = 'SENIN' | 'SELASA' | 'RABU' | 'KAMIS' | 'JUMAT' | 'SABTU' | 'MINGGU';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 // ── Mapping nama hari Indonesia ke format database ─────────────────────────
 const HARI_MAP: Record<string, string> = {
@@ -120,6 +126,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         shiftId: shifts.id,
         employeeId: shifts.employeeId,
         clockIn: shifts.clockIn,
+        sessionType: shifts.sessionType,
       })
       .from(shifts)
       .where(
@@ -140,15 +147,17 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         const hariShift = getDayOfWeekWib(clockInDate);
         const tanggalShift = getTanggalWib(clockInDate);
 
-        // Cari jadwal kasir yang sesuai hari saat shift dibuka
-        const jadwal = await db.query.shiftSchedules.findFirst({
+        // Cari seluruh jadwal kasir pada hari saat shift dibuka, lalu pilih slot paling sesuai
+        const jadwalList = await db.query.shiftSchedules.findMany({
           where: and(
             eq(shiftSchedules.employeeId, shift.employeeId),
             eq(shiftSchedules.dayOfWeek, hariShift as DayOfWeek),
             eq(shiftSchedules.isActive, true),
           ),
-          columns: { slotEnd: true },
+          orderBy: [asc(shiftSchedules.slotStart)],
+          columns: { slotStart: true, slotEnd: true },
         });
+        const jadwal = pickMatchingScheduleSlot(jadwalList, clockInDate, shift.sessionType);
 
         let shouldClose = false;
         let closeReason = '';
@@ -222,6 +231,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       for (const refDate of waktuCek) {
         const hariRef = getDayOfWeekWib(refDate);
         const tanggalRef = getTanggalWib(refDate);
+        const { startUtc, endExclusiveUtc } = getWibDayBounds(tanggalRef);
 
         // Ambil semua jadwal aktif hari referensi khusus karyawan yang masih aktif (anti TIDAK_HADIR karyawan keluar)
         const jadwalHariRef = await db
@@ -280,17 +290,17 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
             if (existingAttendance) continue; // Sudah hadir/telat/ijin → skip
 
-            // Cek apakah ada shift pada tanggal referensi
+            // Cek apakah ada shift pada tanggal referensi dalam batas hari WIB [startUtc, endExclusiveUtc)
             const existingShiftOnDate = await db.query.shifts.findFirst({
-              where: eq(shifts.employeeId, empId),
-              orderBy: [desc(shifts.clockIn)],
-              columns: { id: true, clockIn: true },
+              where: and(
+                eq(shifts.employeeId, empId),
+                gte(shifts.clockIn, startUtc),
+                lt(shifts.clockIn, endExclusiveUtc),
+              ),
+              columns: { id: true },
             });
 
-            if (existingShiftOnDate) {
-              const shiftClockInDate = getTanggalWib(new Date(existingShiftOnDate.clockIn));
-              if (shiftClockInDate === tanggalRef) continue; // Ada shift hari itu → skip
-            }
+            if (existingShiftOnDate) continue; // Ada shift hari itu → skip
 
             // Tidak ada attendance & tidak ada shift → TIDAK_HADIR
             await db
@@ -305,13 +315,15 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
               .onConflictDoNothing();
 
             absenCount++;
-          } catch {
-            // Gagal satu jadwal tidak menghentikan proses
+          } catch (err) {
+            console.error('[CRON auto-close-shift] PASS 2 error:', err);
+            errors.push(`PASS_2: ${err instanceof Error ? err.message : String(err)}`);
           }
         }
       }
-    } catch {
-      // PASS 2 gagal total — tetap return hasil PASS 1
+    } catch (err) {
+      console.error('[CRON auto-close-shift] PASS 2 error:', err);
+      errors.push(`PASS_2: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     // =========================================================================
@@ -327,8 +339,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         onlyUpdatedBeforeStartOfToday: false,
         reasonMode: 'AUTO_CRON_MIDNIGHT',
       });
-    } catch {
-      // PASS 3 gagal — tidak menghentikan respon cron
+    } catch (err) {
+      console.error('[CRON auto-close-shift] PASS 3 error:', err);
+      errors.push(`PASS_3: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     // =========================================================================
@@ -338,8 +351,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     let expiredOrdersCount = 0;
     try {
       expiredOrdersCount = await expireDueOrders({ limit: 100 });
-    } catch {
-      // PASS 4 gagal — tidak menghentikan respon cron
+    } catch (err) {
+      console.error('[CRON auto-close-shift] PASS 4 error:', err);
+      errors.push(`PASS_4: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     // =========================================================================
@@ -350,8 +364,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       const { finalizeExpiredGudangDrafts } = await import('@/lib/services/stockReceiveService');
       const resDrafts = await finalizeExpiredGudangDrafts();
       autoApprovedDrafts = typeof resDrafts === 'number' ? resDrafts : 0;
-    } catch {
-      // PASS 5 gagal — tidak menghentikan respon cron
+    } catch (err) {
+      console.error('[CRON auto-close-shift] PASS 5 error:', err);
+      errors.push(`PASS_5: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     return NextResponse.json({
@@ -378,5 +393,3 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     );
   }
 }
-
-export const dynamic = 'force-dynamic';

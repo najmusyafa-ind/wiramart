@@ -12,12 +12,6 @@
 //     (maks +60 menit) — konsisten di Kiosk Presensi dan Login Kasir.
 // =============================================================
 
-import { and, gte, isNotNull, lt } from 'drizzle-orm';
-import { db } from '@/lib/db/client';
-import { shifts } from '@/lib/db/schema';
-import { getWibMinutes, normalizeSessionType } from '@/lib/services/activeShiftService';
-import { getOperationalSettings } from '@/lib/services/operationalSettingsService';
-
 export type AttendanceComputedStatus = 'HADIR' | 'TELAT' | 'PENGGANTI';
 
 export interface ComputeAttendanceLatenessInput {
@@ -103,6 +97,20 @@ export async function resolveAttendanceLateness(params: {
   slotStart: string;
   isSubstitute?: boolean;
 }): Promise<ComputedAttendanceLateness> {
+  const [
+    { and, gte, isNotNull, lt },
+    { db },
+    { shifts },
+    { getWibMinutes, normalizeSessionType },
+    { getOperationalSettings },
+  ] = await Promise.all([
+    import('drizzle-orm'),
+    import('@/lib/db/client'),
+    import('@/lib/db/schema'),
+    import('@/lib/services/activeShiftService'),
+    import('@/lib/services/operationalSettingsService'),
+  ]);
+
   const settings = await getOperationalSettings();
   const jadwalMenitTotal = parseHhMmToMinutes(params.slotStart);
   const clockInMinutesWib = getWibMinutes(params.nowWib);
@@ -160,4 +168,77 @@ export function shouldSkipAutoAlphaForScheduleUpdate(params: {
   if (Number.isFinite(createdMs) && createdMs > params.slotEndEpoch) return true;
   if (Number.isFinite(updatedMs) && updatedMs > params.slotEndEpoch) return true;
   return false;
+}
+
+function getWibMinutesFromDate(date: Date): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jakarta',
+    hour: 'numeric',
+    minute: 'numeric',
+    hour12: false,
+  }).formatToParts(date);
+  const h = parseInt(parts.find((p) => p.type === 'hour')?.value ?? '0', 10) % 24;
+  const m = parseInt(parts.find((p) => p.type === 'minute')?.value ?? '0', 10);
+  return h * 60 + m;
+}
+
+/**
+ * Mengembalikan batas UTC [startUtc, endExclusiveUtc) untuk satu tanggal kalender WIB (YYYY-MM-DD).
+ */
+export function getWibDayBounds(tanggalWib: string): {
+  startUtc: Date;
+  endExclusiveUtc: Date;
+} {
+  const startUtc = new Date(`${tanggalWib}T00:00:00+07:00`);
+  if (Number.isNaN(startUtc.getTime())) {
+    throw new Error(`Format tanggal WIB tidak valid: ${tanggalWib}`);
+  }
+  const endExclusiveUtc = new Date(startUtc.getTime() + 24 * 60 * 60 * 1_000);
+  return { startUtc, endExclusiveUtc };
+}
+
+/**
+ * Memilih slot jadwal paling cocok untuk sebuah shift pada hari yang sama
+ * (mendukung kasir yang terjadwal 2 shift di hari sama: PAGI & SIANG).
+ */
+export function pickMatchingScheduleSlot<T extends { slotStart: string; slotEnd: string }>(
+  slots: readonly T[],
+  clockInDate: Date,
+  sessionType?: string | null,
+): T | null {
+  if (slots.length <= 1) return slots[0] ?? null;
+
+  let candidates: readonly T[] = slots;
+  const normalizedSession = sessionType?.trim().toUpperCase();
+  if (normalizedSession === 'PAGI') {
+    const morningSlots = slots.filter((s) => parseHhMmToMinutes(s.slotStart) < 11 * 60);
+    if (morningSlots.length > 0) candidates = morningSlots;
+  } else if (normalizedSession === 'SIANG') {
+    const afternoonSlots = slots.filter((s) => parseHhMmToMinutes(s.slotStart) >= 11 * 60);
+    if (afternoonSlots.length > 0) candidates = afternoonSlots;
+  }
+
+  if (candidates.length === 1) return candidates[0] ?? null;
+
+  const clockInMin = getWibMinutesFromDate(clockInDate);
+  const matching = candidates.filter((slot) => {
+    const startMin = parseHhMmToMinutes(slot.slotStart);
+    const endMin = parseHhMmToMinutes(slot.slotEnd);
+    return clockInMin >= startMin - 60 && clockInMin <= endMin;
+  });
+
+  const pool = matching.length > 0 ? matching : candidates;
+  let best = pool[0]!;
+  let bestDist = Math.abs(clockInMin - parseHhMmToMinutes(best.slotStart));
+
+  for (let i = 1; i < pool.length; i++) {
+    const slot = pool[i]!;
+    const dist = Math.abs(clockInMin - parseHhMmToMinutes(slot.slotStart));
+    if (dist < bestDist) {
+      best = slot;
+      bestDist = dist;
+    }
+  }
+
+  return best;
 }

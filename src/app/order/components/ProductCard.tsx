@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { KatalogItem } from '@/features/order/katalog.service';
 import { useCart } from '@/features/order/cart.context';
+import { getProductBundleStep } from '@/lib/utils/helpers';
 
 interface ProductCardProps {
   product: KatalogItem;
@@ -53,9 +54,9 @@ export default function ProductCard({
   const [justAdded, setJustAdded] = React.useState(false);
   const qtyInCart = getItemQuantity(product.id);
 
-  const bundleStep = product.sellingPrice === 250 ? 2 : 1;
-  const displayPrice = bundleStep === 2 ? product.sellingPrice * 2 : product.sellingPrice;
-  const displayUnit = bundleStep === 2 ? '2 pcs' : product.unit;
+  const bundleStep = getProductBundleStep(product.sellingPrice);
+  const displayPrice = bundleStep > 1 ? product.sellingPrice * bundleStep : product.sellingPrice;
+  const displayUnit = bundleStep > 1 ? `${bundleStep} ${product.unit}` : product.unit;
 
   const isOutOfStock = !product.isAvailable || product.stockQty < bundleStep;
   const isLowStock =

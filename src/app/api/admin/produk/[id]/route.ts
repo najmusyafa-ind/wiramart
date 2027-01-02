@@ -22,6 +22,11 @@ import { eq, and, isNull, ne, gt, gte, asc, inArray, notInArray, sql } from 'dri
 import { verifyJwt, apiOk, apiError } from '@/lib/utils/auth';
 import { getTodayWib, getOffsetDateWib } from '@/lib/utils/helpers';
 import { canCategoryBePerishable } from '@/lib/utils/expiryPolicy';
+import { revalidateOrderKatalog } from '@/features/order/katalog.service';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -342,6 +347,7 @@ export async function PATCH(req: NextRequest, ctx: Context) {
   if (!txResult.ok) {
     return apiError(txResult.message, txResult.status);
   }
+  revalidateOrderKatalog();
   return apiOk(txResult.data);
 }
 
@@ -439,5 +445,6 @@ export async function DELETE(req: NextRequest, ctx: Context) {
   });
 
   if (!deletedOk) return apiError('Produk tidak ditemukan', 404);
+  revalidateOrderKatalog();
   return apiOk({ message: 'Produk berhasil dihapus' });
 }
