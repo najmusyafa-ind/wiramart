@@ -5,9 +5,11 @@
 // Standar: Mobile-First UI, Proteksi HPP, Radar FEFO
 // =============================================================
 
-import { useState, useEffect, useRef, useId, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState, useEffect, useRef, useId, useCallback } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import IdleTimeoutGuard from '@/components/IdleTimeoutGuard';
+import PortalQuickSearch from '@/features/portal/search/PortalQuickSearch';
+import type { GudangQuickAction, GudangTabKey } from '@/lib/search/portalKnowledgeBase';
 import {
   clearIdleStorage,
   getWarehouseIdleTimeoutPolicy,
@@ -169,8 +171,22 @@ function makeWarehouseCacheKey(targetFilter: string, targetSearch: string): stri
   return `${filterParam}::${targetSearch.trim().toLowerCase()}`;
 }
 
-export default function GudangPortalPage() {
+const VALID_GUDANG_TABS: ReadonlySet<GudangTabKey> = new Set<GudangTabKey>([
+  'semua',
+  'kritis',
+  'habis',
+  'perishable',
+  'aktivitas',
+  'penerimaan',
+  'fefo',
+  'nota_belanja',
+  'setoran_supplier',
+]);
+
+function GudangPortalPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const searchParamsKey = searchParams.toString();
   const searchInputId = useId();
 
   const initialCache = warehouseDataMemCache.get(makeWarehouseCacheKey('semua', ''));
@@ -695,7 +711,7 @@ export default function GudangPortalPage() {
     }
   }
 
-  function openNewProductModal() {
+  const openNewProductModal = useCallback(() => {
     if (!canMutateStock) return;
     if (newProdCloseTimerRef.current) {
       clearTimeout(newProdCloseTimerRef.current);
@@ -717,7 +733,87 @@ export default function GudangPortalPage() {
     setNewProdError(null);
     setNewProdSuccessMsg(null);
     setShowNewProductModal(true);
-  }
+  }, [canMutateStock]);
+
+  const handleQuickSearchAction = useCallback(
+    (action: GudangQuickAction) => {
+      if (action.tab && VALID_GUDANG_TABS.has(action.tab)) {
+        const nextSearch = typeof action.searchQuery === 'string' ? action.searchQuery : search;
+        setActiveTab(action.tab);
+        const cached = warehouseDataMemCache.get(makeWarehouseCacheKey(action.tab, nextSearch));
+        if (cached) {
+          setEmployee(cached.employee);
+          setSummary(cached.summary);
+          setProducts(cached.items);
+          setActivities(cached.activities);
+          if (cached.suppliers) setSuppliersList(cached.suppliers);
+          if (cached.approvalNotifications) setApprovalNotifs(cached.approvalNotifications);
+          setLoading(false);
+        }
+      }
+      if (typeof action.searchQuery === 'string') {
+        if (!action.tab) setActiveTab('semua');
+        setSearch(action.searchQuery);
+      }
+      if (action.openNewProduct) {
+        openNewProductModal();
+      }
+    },
+    [openNewProductModal, search],
+  );
+
+  // Efek 1: sinkronisasi tab & q murni dari URL (tidak jalan ulang saat canMutateStock berubah)
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams(searchParamsKey);
+    const tabParam = params.get('tab');
+    const qParam = params.get('q') ?? params.get('search');
+
+    const validTab =
+      tabParam && VALID_GUDANG_TABS.has(tabParam as GudangTabKey)
+        ? (tabParam as GudangTabKey)
+        : null;
+
+    if (validTab || qParam !== null) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        if (validTab) {
+          setActiveTab(validTab);
+        }
+        if (qParam !== null) {
+          setSearch(qParam);
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParamsKey]);
+
+  // Efek 2: pemicu modal produk baru saat ?action=newProduct & hak mutasi siap
+  const appliedActionParamRef = useRef<string>('');
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams(searchParamsKey);
+    const actionParam = params.get('action');
+
+    if (
+      actionParam === 'newProduct' &&
+      canMutateStock &&
+      appliedActionParamRef.current !== searchParamsKey
+    ) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        appliedActionParamRef.current = searchParamsKey;
+        openNewProductModal();
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParamsKey, canMutateStock, openNewProductModal]);
 
   async function handleProposeNewProductSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -1131,7 +1227,7 @@ export default function GudangPortalPage() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, flexShrink: 0 }}>
             {employee &&
               (employee.actorRole === 'MANAGER' || employee.actorRole === 'ADMIN_SHIFT') && (
               <button
@@ -1157,6 +1253,11 @@ export default function GudangPortalPage() {
                 <span>Dashboard</span>
               </button>
             )}
+            <PortalQuickSearch
+              scope="GUDANG"
+              triggerLabel="Panduan & Cari"
+              onGudangAction={handleQuickSearchAction}
+            />
             {/* Tombol Lonceng Notifikasi Keputusan Manager */}
             <button
               type="button"
@@ -3539,7 +3640,7 @@ export default function GudangPortalPage() {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: 10 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
                       Kategori <span style={{ color: '#ef4444' }}>*</span>
@@ -3612,7 +3713,7 @@ export default function GudangPortalPage() {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 90px', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: 8 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
                       HPP / Harga Beli (Rp) <span style={{ color: '#ef4444' }}>*</span>
@@ -3677,7 +3778,7 @@ export default function GudangPortalPage() {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: 10 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
                       Qty Awal <span style={{ color: '#ef4444' }}>*</span>
@@ -3888,7 +3989,7 @@ export default function GudangPortalPage() {
                   );
                 })()}
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: 10 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
                       Supplier Titipan (Opsional)
@@ -4443,7 +4544,7 @@ export default function GudangPortalPage() {
                   style={{ width: '100%', minHeight: 42, padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
                 />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: 8 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
                     Barcode (Kosongkan jika Non-Barcode)
@@ -4684,5 +4785,19 @@ export default function GudangPortalPage() {
         ))}
       </datalist>
     </div>
+  );
+}
+
+export default function GudangPortalPage() {
+  return (
+    <Suspense
+      fallback={
+        <div style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '0.85rem' }}>
+          Memuat Portal Gudang...
+        </div>
+      }
+    >
+      <GudangPortalPageContent />
+    </Suspense>
   );
 }

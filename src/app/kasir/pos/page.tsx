@@ -368,6 +368,9 @@ function BukaShiftOverlay({
         className="card"
         style={{
           width: '100%', maxWidth: 420, margin: 'auto', boxShadow: 'var(--shadow-xl)',
+          maxHeight: '90dvh',
+          overflowY: 'auto',
+          WebkitOverflowScrolling: 'touch',
           marginTop: 'env(safe-area-inset-top, 0)',
           marginBottom: 'env(safe-area-inset-bottom, 0)',
         }}
@@ -379,14 +382,14 @@ function BukaShiftOverlay({
               onClick={onClose}
               style={{
                 position: 'absolute',
-                top: 14,
-                right: 14,
+                top: 10,
+                right: 10,
                 background: 'var(--color-surface-elevated, #f1f5f9)',
                 border: 'none',
                 borderRadius: '50%',
-                width: 32,
-                height: 32,
-                display: 'flex',
+                minWidth: 44,
+                minHeight: 44,
+                display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 cursor: 'pointer',
@@ -1851,7 +1854,12 @@ function PinSecurityModal({
                 background: 'transparent',
                 color: 'var(--color-text-muted)',
                 cursor: 'pointer',
-                padding: 4,
+                minWidth: 44,
+                minHeight: 44,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
               }}
             >
               <X size={18} />
@@ -1924,13 +1932,13 @@ function PinSecurityModal({
                       }}
                       autoComplete="current-password"
                       disabled={submitting}
-                      style={{ paddingLeft: 32, paddingRight: 38, fontFamily: 'var(--font-mono)' }}
+                      style={{ paddingLeft: 32, paddingRight: 48, fontFamily: 'var(--font-mono)' }}
                     />
                     <button
                       type="button"
                       onClick={() => setShowCurrent((prev) => !prev)}
                       aria-label={showCurrent ? 'Sembunyikan PIN saat ini' : 'Tampilkan PIN saat ini'}
-                      style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', color: 'var(--color-text-muted)', cursor: 'pointer', padding: 4, display: 'flex' }}
+                      style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', color: 'var(--color-text-muted)', cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                     >
                       {showCurrent ? <EyeOff size={15} /> : <Eye size={15} />}
                     </button>
@@ -1958,13 +1966,13 @@ function PinSecurityModal({
                     }}
                     autoComplete="new-password"
                     disabled={submitting}
-                    style={{ paddingLeft: 32, paddingRight: 38, fontFamily: 'var(--font-mono)' }}
+                    style={{ paddingLeft: 32, paddingRight: 48, fontFamily: 'var(--font-mono)' }}
                   />
                   <button
                     type="button"
                     onClick={() => setShowNew((prev) => !prev)}
                     aria-label={showNew ? 'Sembunyikan PIN baru' : 'Tampilkan PIN baru'}
-                    style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', color: 'var(--color-text-muted)', cursor: 'pointer', padding: 4, display: 'flex' }}
+                    style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', color: 'var(--color-text-muted)', cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                   >
                     {showNew ? <EyeOff size={15} /> : <Eye size={15} />}
                   </button>
@@ -3663,7 +3671,18 @@ export default function PosPage() {
             padding: 'var(--space-4)', background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(4px)',
           }}
         >
-          <div className="card" style={{ width: '100%', maxWidth: 400, margin: 'auto', boxShadow: 'var(--shadow-xl)' }}>
+          <div
+            className="card"
+            style={{
+              width: '100%',
+              maxWidth: 400,
+              margin: 'auto',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
+              WebkitOverflowScrolling: 'touch',
+              boxShadow: 'var(--shadow-xl)',
+            }}
+          >
             <div className="card-body" style={{ padding: 'var(--space-5)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
               <div style={{ textAlign: 'center' }}>
                 <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 'var(--space-2)' }}><CheckCircle size={38} color="var(--color-success)" /></div>
@@ -4030,6 +4049,9 @@ export default function PosPage() {
               padding: 'var(--space-6)',
               maxWidth: 400,
               width: '100%',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
+              WebkitOverflowScrolling: 'touch',
               boxShadow: 'var(--shadow-xl)',
               textAlign: 'center',
             }}
@@ -4670,7 +4692,19 @@ export default function PosPage() {
                     <button
                       onClick={() => applyCart((prev) => prev.filter((i) => (i.cartKey || (i.discountPolicyId ? `${i.id}__disc__${i.discountPolicyId}` : i.id)) !== itemKey))}
                       aria-label={`Hapus ${item.name}`}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-error)', display: 'flex', opacity: 0.6, padding: 4, flexShrink: 0 }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        color: 'var(--color-error)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        minWidth: 44,
+                        minHeight: 44,
+                        opacity: 0.6,
+                        flexShrink: 0,
+                      }}
                     >
                       <Trash2 size={13} />
                     </button>
@@ -5183,7 +5217,12 @@ export default function PosPage() {
                   background: 'none',
                   border: 'none',
                   cursor: 'pointer',
-                  padding: 4,
+                  minWidth: 44,
+                  minHeight: 44,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
                   color: 'var(--color-text-muted)',
                 }}
               >

@@ -93,8 +93,10 @@ export default function KalkulatorPecahan({
       <div
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
+          gap: 8,
           padding: '10px 14px',
           borderRadius: 'var(--radius-md)',
           background: 'hsl(142 76% 95%)',
@@ -121,11 +123,14 @@ export default function KalkulatorPecahan({
             onClick={handleReset}
             className="btn btn-secondary btn-sm"
             style={{
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
+              justifyContent: 'center',
               gap: 4,
-              fontSize: '0.72rem',
-              padding: '4px 8px',
+              fontSize: '0.75rem',
+              minHeight: 44,
+              minWidth: 44,
+              padding: '0 12px',
             }}
           >
             <RotateCcw size={12} />
@@ -159,6 +164,7 @@ export default function KalkulatorPecahan({
                 key={item.key}
                 style={{
                   display: 'flex',
+                  flexWrap: 'wrap',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '6px 10px',
@@ -180,14 +186,17 @@ export default function KalkulatorPecahan({
                 </div>
 
                 {/* Counter Control */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
                   <button
                     type="button"
                     onClick={() => handleQuickStep(item.key, -1)}
                     disabled={qty <= 0}
                     style={{
-                      width: 28,
-                      height: 28,
+                      minWidth: 44,
+                      minHeight: 44,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
                       borderRadius: 4,
                       border: '1px solid var(--color-border)',
                       background: 'var(--color-surface)',
@@ -205,11 +214,11 @@ export default function KalkulatorPecahan({
                     placeholder="0"
                     onChange={(e) => handleCountChange(item.key, e.target.value)}
                     style={{
-                      width: 48,
-                      height: 28,
+                      width: 52,
+                      height: 44,
                       textAlign: 'center',
                       fontWeight: 700,
-                      fontSize: '0.85rem',
+                      fontSize: '1rem',
                       borderRadius: 4,
                       border: '1px solid var(--color-border)',
                       background: 'var(--color-surface)',
@@ -219,8 +228,11 @@ export default function KalkulatorPecahan({
                     type="button"
                     onClick={() => handleQuickStep(item.key, 1)}
                     style={{
-                      width: 28,
-                      height: 28,
+                      minWidth: 44,
+                      minHeight: 44,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
                       borderRadius: 4,
                       border: '1px solid var(--color-border)',
                       background: 'var(--color-surface)',
@@ -234,13 +246,17 @@ export default function KalkulatorPecahan({
                     type="button"
                     onClick={() => handleQuickStep(item.key, 5)}
                     style={{
-                      height: 28,
-                      padding: '0 6px',
+                      minWidth: 44,
+                      minHeight: 44,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '0 8px',
                       borderRadius: 4,
                       border: '1px solid var(--color-border)',
                       background: 'var(--color-surface)',
                       cursor: 'pointer',
-                      fontSize: '0.7rem',
+                      fontSize: '0.78rem',
                       fontWeight: 600,
                     }}
                   >
@@ -270,7 +286,7 @@ export default function KalkulatorPecahan({
           <Coins size={15} style={{ color: 'hsl(38 95% 45%)' }} />
           <span>Uang Logam / Koin (Keping)</span>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 155px), 1fr))', gap: 6 }}>
           {PECAHAN_KOIN.map((item) => {
             const qty = counts[item.key] ?? 0;
             return (
@@ -280,13 +296,13 @@ export default function KalkulatorPecahan({
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 4,
-                  padding: '6px 8px',
+                  padding: '6px 6px',
                   borderRadius: 'var(--radius-md)',
                   background: 'var(--color-surface-elevated)',
                   border: qty > 0 ? '1.5px solid hsl(38 90% 50%)' : '1px solid var(--color-border)',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
                   <span style={{ fontSize: '0.75rem', fontWeight: 700 }}>{item.label}</span>
                   {qty > 0 && (
                     <span style={{ fontSize: '0.68rem', color: 'hsl(38 80% 35%)', fontWeight: 600 }}>
@@ -294,14 +310,18 @@ export default function KalkulatorPecahan({
                     </span>
                   )}
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 3 }}>
                   <button
                     type="button"
                     onClick={() => handleQuickStep(item.key, -1)}
                     disabled={qty <= 0}
                     style={{
                       flex: 1,
-                      height: 26,
+                      minWidth: 44,
+                      minHeight: 44,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
                       borderRadius: 4,
                       border: '1px solid var(--color-border)',
                       background: 'var(--color-surface)',
@@ -320,10 +340,10 @@ export default function KalkulatorPecahan({
                     onChange={(e) => handleCountChange(item.key, e.target.value)}
                     style={{
                       width: 44,
-                      height: 26,
+                      height: 44,
                       textAlign: 'center',
                       fontWeight: 700,
-                      fontSize: '0.8rem',
+                      fontSize: '1rem',
                       borderRadius: 4,
                       border: '1px solid var(--color-border)',
                       background: 'var(--color-surface)',
@@ -334,7 +354,11 @@ export default function KalkulatorPecahan({
                     onClick={() => handleQuickStep(item.key, 1)}
                     style={{
                       flex: 1,
-                      height: 26,
+                      minWidth: 44,
+                      minHeight: 44,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
                       borderRadius: 4,
                       border: '1px solid var(--color-border)',
                       background: 'var(--color-surface)',

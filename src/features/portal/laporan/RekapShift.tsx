@@ -2489,7 +2489,16 @@ export default function RekapShift({
             if (e.target === e.currentTarget) setOverrideTarget(null);
           }}
         >
-          <div className="rs-slip-modal" style={{ maxWidth: 440, padding: 20 }}>
+          <div
+            className="rs-slip-modal"
+            style={{
+              maxWidth: 440,
+              padding: 20,
+              maxHeight: '90dvh',
+              overflowY: 'auto',
+              WebkitOverflowScrolling: 'touch',
+            }}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
               <div>
                 <h3 style={{ fontSize: '0.98rem', fontWeight: 800, margin: 0 }}>
@@ -2502,7 +2511,20 @@ export default function RekapShift({
                   {formatRupiah(overrideTarget.amount)}
                 </p>
               </div>
-              <button type="button" onClick={() => setOverrideTarget(null)} aria-label="Tutup" className="rs-icon-btn">
+              <button
+                type="button"
+                onClick={() => setOverrideTarget(null)}
+                aria-label="Tutup"
+                className="rs-icon-btn"
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
                 <X size={15} />
               </button>
             </div>

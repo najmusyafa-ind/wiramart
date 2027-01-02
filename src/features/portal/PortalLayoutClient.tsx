@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect, useMemo, useSyncExternalStore, createContext, useContext } from 'react';
 import MobileBottomNav from './MobileBottomNav';
+import PortalQuickSearch from './search/PortalQuickSearch';
 import IdleTimeoutGuard from '@/components/IdleTimeoutGuard';
 import { clearIdleStorage, getAdminIdleTimeoutPolicy } from '@/lib/utils/idle-timeout';
 import { getPortalBasePath, GUDANG_BASE_PATH, MANAGER_BASE_PATH } from '@/lib/utils/routes';
@@ -566,6 +567,8 @@ export default function AdminLayoutClient({
             className="layout-header-right"
             style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', minWidth: 0 }}
           >
+            <PortalQuickSearch scope={adminRole} />
+
             {/* ── MANAGER ON DUTY (MOD) BADGE & QUICK TRIGGER ── */}
             {adminRole === 'MANAGER' && (modStatus?.isCheckedIn ? (
               <button

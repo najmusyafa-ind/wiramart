@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   Download,
@@ -459,6 +459,7 @@ function isValidCalendarDate(value: string): boolean {
 // ─── Main Page ────────────────────────────────────────────────
 function ExportPageContent() {
   const searchParams = useSearchParams();
+  const searchParamsKey = searchParams.toString();
   const initialTypeParam = searchParams.get('type');
   const initialFromParam = searchParams.get('dateFrom')?.trim() ?? '';
   const initialToParam = searchParams.get('dateTo')?.trim() ?? '';
@@ -481,6 +482,46 @@ function ExportPageContent() {
   const [selectedPreset, setSelectedPreset] = useState<ExportPeriodPreset | null>(safeInitialPreset);
   const [dateFrom, setDateFrom] = useState(safeInitialFrom);
   const [dateTo, setDateTo] = useState(safeInitialTo);
+
+  useEffect(() => {
+    let cancelled = false;
+    const sp = new URLSearchParams(searchParamsKey);
+    const typeParam = sp.get('type');
+    const fromParam = sp.get('dateFrom')?.trim() ?? '';
+    const toParam = sp.get('dateTo')?.trim() ?? '';
+    const periodParam = sp.get('period');
+
+    const nextType =
+      typeParam && (VALID_EXPORT_TYPES as readonly string[]).includes(typeParam)
+        ? (typeParam as ExportType)
+        : null;
+    const nextFrom = isValidCalendarDate(fromParam) ? fromParam : '';
+    const nextTo = isValidCalendarDate(toParam) ? toParam : '';
+    const nextPreset =
+      periodParam && (VALID_EXPORT_PRESETS as readonly string[]).includes(periodParam)
+        ? (periodParam as ExportPeriodPreset)
+        : null;
+
+    if (nextType || nextFrom || nextTo || nextPreset) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        if (nextType) setSelectedType(nextType);
+        if (nextFrom || nextTo) {
+          setDateFrom(nextFrom);
+          setDateTo(nextTo);
+          setSelectedPreset(null);
+        } else if (nextPreset) {
+          setDateFrom('');
+          setDateTo('');
+          setSelectedPreset(nextPreset);
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParamsKey]);
   const [loading, setLoading] = useState(false);
   const [loadingHarian, setLoadingHarian] = useState(false);
   const [lastExport, setLastExport] = useState<{

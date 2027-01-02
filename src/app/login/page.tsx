@@ -280,6 +280,7 @@ export default function LoginPage() {
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 6,
+                minHeight: 44,
                 padding: '10px 12px',
                 borderRadius: 'var(--radius-md)',
                 border: 'none',
@@ -404,7 +405,7 @@ export default function LoginPage() {
                     inputMode="numeric"
                     maxLength={8}
                     className="form-input"
-                    placeholder="Masukkan 8-digit PIN (contoh: 02405013)"
+                    placeholder="Masukkan 8 digit PIN"
                     value={adminShiftPin}
                     onChange={(e) => setAdminShiftPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
                     autoComplete="new-password"
@@ -414,9 +415,9 @@ export default function LoginPage() {
                     disabled={isLoading}
                     style={{
                       paddingLeft: 'calc(var(--space-3) + 15px + var(--space-2))',
-                      paddingRight: 'var(--space-10)',
+                      paddingRight: 48,
                       fontFamily: 'var(--font-mono)',
-                      letterSpacing: showAdminShiftPin ? '2px' : '4px',
+                      letterSpacing: adminShiftPin.length > 0 ? (showAdminShiftPin ? '2px' : '4px') : 'normal',
                     }}
                   />
                   <button
@@ -425,11 +426,20 @@ export default function LoginPage() {
                     aria-label={showAdminShiftPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
                     disabled={isLoading}
                     style={{
-                      position: 'absolute', right: 'var(--space-3)',
-                      top: '50%', transform: 'translateY(-50%)',
-                      background: 'none', border: 'none', cursor: 'pointer',
-                      color: 'var(--color-text-muted)', display: 'flex',
-                      alignItems: 'center', padding: 'var(--space-1)', minHeight: 0,
+                      position: 'absolute',
+                      right: 4,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: 'var(--color-text-muted)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      minWidth: 44,
+                      minHeight: 44,
+                      padding: 0,
                     }}
                   >
                     {showAdminShiftPin ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
@@ -489,7 +499,7 @@ export default function LoginPage() {
                     data-form-type="other"
                     required
                     disabled={isLoading}
-                    style={{ paddingRight: 'var(--space-10)' }}
+                    style={{ paddingRight: 48 }}
                   />
                   <button
                     type="button"
@@ -497,11 +507,20 @@ export default function LoginPage() {
                     aria-label={showManagerPassword ? 'Sembunyikan password' : 'Tampilkan password'}
                     disabled={isLoading}
                     style={{
-                      position: 'absolute', right: 'var(--space-3)',
-                      top: '50%', transform: 'translateY(-50%)',
-                      background: 'none', border: 'none', cursor: 'pointer',
-                      color: 'var(--color-text-muted)', display: 'flex',
-                      alignItems: 'center', padding: 'var(--space-1)', minHeight: 0,
+                      position: 'absolute',
+                      right: 4,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: 'var(--color-text-muted)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      minWidth: 44,
+                      minHeight: 44,
+                      padding: 0,
                     }}
                   >
                     {showManagerPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
@@ -549,6 +568,8 @@ export default function LoginPage() {
               textDecoration: 'none',
               display: 'inline-flex',
               alignItems: 'center',
+              minHeight: 44,
+              padding: '0 8px',
               gap: 4,
             }}
           >
@@ -577,6 +598,8 @@ export default function LoginPage() {
             style={{
               maxWidth: 400,
               width: '100%',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
               backgroundColor: 'white',
               borderRadius: 'var(--radius-xl)',
               padding: 'var(--space-6)',
@@ -639,12 +662,17 @@ export default function LoginPage() {
                   pattern="[0-9]*"
                   maxLength={8}
                   className="form-input"
-                  placeholder="8 digit angka (contoh: 02405013)"
+                  placeholder="Masukkan 8 digit angka"
                   value={newPin}
                   onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
                   required
                   disabled={setupPinLoading}
-                  style={{ textAlign: 'center', letterSpacing: '4px', fontFamily: 'var(--font-mono)', fontSize: 16 }}
+                  style={{
+                    textAlign: 'center',
+                    letterSpacing: newPin.length > 0 ? '4px' : 'normal',
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 16,
+                  }}
                 />
               </div>
 
@@ -663,7 +691,12 @@ export default function LoginPage() {
                   onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
                   required
                   disabled={setupPinLoading}
-                  style={{ textAlign: 'center', letterSpacing: '4px', fontFamily: 'var(--font-mono)', fontSize: 16 }}
+                  style={{
+                    textAlign: 'center',
+                    letterSpacing: confirmPin.length > 0 ? '4px' : 'normal',
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 16,
+                  }}
                 />
               </div>
 
@@ -673,7 +706,7 @@ export default function LoginPage() {
                   onClick={() => setSetupPinData(null)}
                   className="btn btn-secondary"
                   disabled={setupPinLoading}
-                  style={{ flex: 1, padding: '8px 12px', fontSize: 'var(--text-xs)' }}
+                  style={{ flex: 1, minHeight: 44, padding: '8px 12px', fontSize: 'var(--text-xs)' }}
                 >
                   Batal
                 </button>
@@ -681,7 +714,7 @@ export default function LoginPage() {
                   type="submit"
                   className="btn btn-primary"
                   disabled={setupPinLoading || newPin.length < 6 || confirmPin.length < 6}
-                  style={{ flex: 2, padding: '8px 12px', fontSize: 'var(--text-xs)', fontWeight: 'bold' }}
+                  style={{ flex: 2, minHeight: 44, padding: '8px 12px', fontSize: 'var(--text-xs)', fontWeight: 'bold' }}
                 >
                   {setupPinLoading ? 'Menyimpan...' : 'Simpan PIN & Masuk'}
                 </button>

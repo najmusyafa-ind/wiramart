@@ -284,3 +284,21 @@ export const selfIzinLimiter = createRateLimiter(
   15,
   30 * 60 * 1000, // 30 menit
 );
+
+/**
+ * Pencarian Cepat 3 Portal (live entity lookup): 120 request / 1 menit / per aktor & scope
+ */
+export const portalSearchLimiter = createRateLimiter(
+  'portal:quick-search',
+  120,
+  60 * 1000, // 1 menit
+);
+
+/**
+ * Pencatatan query pencarian tidak ditemukan (telemetry miss): 20 request / 5 menit / per aktor & scope
+ */
+export const portalSearchMissLimiter = createRateLimiter(
+  'portal:quick-search-miss',
+  20,
+  5 * 60 * 1000, // 5 menit
+);

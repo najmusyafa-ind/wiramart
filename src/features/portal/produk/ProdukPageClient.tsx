@@ -26,8 +26,9 @@ declare class BarcodeDetector {
 }
 
 import {
-  useState, useEffect, useId, useCallback, useRef,
+  Suspense, useState, useEffect, useId, useCallback, useRef,
 } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   Plus, Boxes, Search, Package, Edit2, Trash2, Loader2, X, Tag,
   ScanLine, Camera, CameraOff, CheckCircle, AlertCircle,
@@ -1116,8 +1117,10 @@ async function requestCriticalBatchCount(signal?: AbortSignal): Promise<number |
   return null;
 }
 
-export default function ProdukPage() {
+function ProdukPageContent() {
   const uid = useId();
+  const searchParams = useSearchParams();
+  const searchParamsKey = searchParams.toString();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1143,7 +1146,45 @@ export default function ProdukPage() {
 
   // ── Foto Upload state ──────────────────────────────────
   const [fotoProduct, setFotoProduct] = useState<Product | null>(null);
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [openMenuState, setOpenMenuState] = useState<{
+    product: Product;
+    top: number;
+    right: number;
+  } | null>(null);
+
+  const handleToggleActionMenu = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>, product: Product) => {
+      if (openMenuState?.product.id === product.id) {
+        setOpenMenuState(null);
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const estimatedMenuHeight = 204;
+      const openUpward = window.innerHeight - rect.bottom < 214;
+      const top = openUpward
+        ? Math.max(8, rect.top - estimatedMenuHeight - 4)
+        : Math.min(window.innerHeight - estimatedMenuHeight - 8, rect.bottom + 4);
+      const right = Math.max(8, window.innerWidth - rect.right);
+      setOpenMenuState({ product, top, right });
+    },
+    [openMenuState],
+  );
+
+  useEffect(() => {
+    if (!openMenuState) return;
+    const handleClose = () => setOpenMenuState(null);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuState(null);
+    };
+    window.addEventListener('scroll', handleClose, true);
+    window.addEventListener('resize', handleClose);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('scroll', handleClose, true);
+      window.removeEventListener('resize', handleClose);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [openMenuState]);
 
   // ── Low Stock Threshold & Summary (dari SSOT server /api/admin/produk) ──
   const [lowStockThreshold, setLowStockThreshold] = useState(5);
@@ -1195,28 +1236,36 @@ export default function ProdukPage() {
       })
       .catch(() => {});
 
-    if (typeof window !== 'undefined') {
-      const sp = new URLSearchParams(window.location.search);
-      const tabParam = sp.get('tab');
-      const validTab =
-        tabParam === 'batch' || tabParam === 'usulan' || tabParam === 'riwayat_stok' || tabParam === 'katalog'
-          ? tabParam
-          : null;
-      const qParam = sp.get('q') || sp.get('search');
-
-      if (validTab || qParam) {
-        Promise.resolve().then(() => {
-          if (controller.signal.aborted) return;
-          if (validTab) setActiveTab(validTab);
-          if (qParam) setFilterBatchProductName(qParam);
-        });
-      }
-    }
-
     return () => {
       controller.abort();
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const sp = new URLSearchParams(searchParamsKey);
+    const tabParam = sp.get('tab');
+    const validTab =
+      tabParam === 'batch' || tabParam === 'usulan' || tabParam === 'riwayat_stok' || tabParam === 'katalog'
+        ? tabParam
+        : null;
+    const qParam = sp.get('q') ?? sp.get('search');
+
+    if (validTab || qParam !== null) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        if (validTab) setActiveTab(validTab);
+        if (qParam !== null) {
+          setSearch(qParam);
+          setFilterBatchProductName(qParam);
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParamsKey]);
 
   const fetchProducts = useCallback(async (
     q = '',
@@ -1335,6 +1384,88 @@ export default function ProdukPage() {
 
   return (
     <>
+      {/* ── Fixed Floating Action Menu (bebas clipping table-wrapper di tablet/desktop) */}
+      {openMenuState && (
+        <>
+          <div
+            aria-hidden="true"
+            onClick={() => setOpenMenuState(null)}
+            style={{ position: 'fixed', inset: 0, zIndex: 1090 }}
+          />
+          <div
+            role="menu"
+            style={{
+              position: 'fixed',
+              top: openMenuState.top,
+              right: openMenuState.right,
+              minWidth: 180,
+              background: 'var(--color-surface)',
+              border: '1px solid var(--color-border)',
+              borderRadius: 10,
+              boxShadow: '0 10px 25px rgba(15,23,42,0.16)',
+              padding: 4,
+              zIndex: 1100,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const targetName = openMenuState.product.name;
+                setOpenMenuState(null);
+                setFilterBatchProductName(targetName);
+                setActiveTab('batch');
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 44, padding: '8px 10px', border: 'none', background: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, color: 'var(--color-text)', cursor: 'pointer', textAlign: 'left' }}
+            >
+              <Boxes size={14} style={{ color: 'hsl(142 71% 38%)' }} /> Lihat Batch
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const targetId = openMenuState.product.id;
+                setOpenMenuState(null);
+                setFilterHistoryProductId(targetId);
+                setActiveTab('riwayat_stok');
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 44, padding: '8px 10px', border: 'none', background: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, color: 'var(--color-text)', cursor: 'pointer', textAlign: 'left' }}
+            >
+              <History size={14} style={{ color: 'var(--color-primary)' }} /> Riwayat Stok
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const targetProduct = openMenuState.product;
+                setOpenMenuState(null);
+                setFotoProduct(targetProduct);
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 44, padding: '8px 10px', border: 'none', background: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, color: 'var(--color-text)', cursor: 'pointer', textAlign: 'left' }}
+            >
+              <ImageIcon size={14} /> Upload Foto
+            </button>
+            <div style={{ height: 1, background: 'var(--color-border)', margin: '2px 4px' }} />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const targetProduct = openMenuState.product;
+                setOpenMenuState(null);
+                handleDelete(targetProduct.id, targetProduct.name);
+              }}
+              disabled={deletingId === openMenuState.product.id}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 44, padding: '8px 10px', border: 'none', background: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, color: 'var(--color-error)', cursor: 'pointer', textAlign: 'left' }}
+            >
+              <Trash2 size={14} /> Hapus Produk
+            </button>
+          </div>
+        </>
+      )}
+
       {/* ── Confirm Delete Dialog (a11y: mengganti browser confirm()) */}
       {confirmDelete && (
         <div
@@ -1681,7 +1812,7 @@ export default function ProdukPage() {
             </div>
           ) : (
             <>
-            <div className="table-wrapper rep-desktop-only" style={{ borderRadius: 0, border: 'none', boxShadow: 'none', WebkitOverflowScrolling: 'touch', overflow: 'visible' }}>
+            <div className="table-wrapper rep-desktop-only" style={{ borderRadius: 0, border: 'none', boxShadow: 'none', WebkitOverflowScrolling: 'touch', overflowX: 'auto' }}>
               <table className="table" aria-label="Daftar produk">
                 <thead>
                   <tr>
@@ -1820,11 +1951,11 @@ export default function ProdukPage() {
                         </span>
                       </td>
                         <td>
-                          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center', position: 'relative' }}>
+                          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
                             <button
                               type="button"
                               onClick={() => {
-                                setOpenMenuId(null);
+                                setOpenMenuState(null);
                                 setEditData(p);
                                 setOpenedFromScanMatch(false);
                                 setScanPrefillName(undefined);
@@ -1840,7 +1971,7 @@ export default function ProdukPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => { setOpenMenuId(null); setAdjProduct(p); }}
+                              onClick={() => { setOpenMenuState(null); setAdjProduct(p); }}
                               className="btn btn-ghost btn-sm"
                               title={`Koreksi stok ${p.name}`}
                               aria-label={`Koreksi stok ${p.name}`}
@@ -1850,79 +1981,16 @@ export default function ProdukPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => setOpenMenuId(openMenuId === p.id ? null : p.id)}
+                              onClick={(e) => handleToggleActionMenu(e, p)}
                               className="btn btn-ghost btn-sm"
                               aria-haspopup="menu"
-                              aria-expanded={openMenuId === p.id}
+                              aria-expanded={openMenuState?.product.id === p.id}
                               aria-label={`Aksi lainnya untuk ${p.name}`}
                               title="Aksi lainnya"
-                              style={{ minWidth: 36, minHeight: 36, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                              style={{ minWidth: 44, minHeight: 44, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                             >
                               <MoreVertical size={16} aria-hidden="true" />
                             </button>
-                            {openMenuId === p.id && (
-                              <>
-                              <div
-                                aria-hidden="true"
-                                onClick={() => setOpenMenuId(null)}
-                                style={{ position: 'fixed', inset: 0, zIndex: 40 }}
-                              />
-                              <div
-                                role="menu"
-                                style={{
-                                  position: 'absolute',
-                                  top: '100%',
-                                  right: 0,
-                                  marginTop: 4,
-                                  minWidth: 175,
-                                  background: 'var(--color-surface)',
-                                  border: '1px solid var(--color-border)',
-                                  borderRadius: 10,
-                                  boxShadow: '0 10px 25px rgba(15,23,42,0.14)',
-                                  padding: 4,
-                                  zIndex: 50,
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: 2,
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => { setOpenMenuId(null); setFilterBatchProductName(p.name); setActiveTab('batch'); }}
-                                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '8px 10px', border: 'none', background: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, color: 'var(--color-text)', cursor: 'pointer', textAlign: 'left' }}
-                                >
-                                  <Boxes size={14} style={{ color: 'hsl(142 71% 38%)' }} /> Lihat Batch
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => { setOpenMenuId(null); setFilterHistoryProductId(p.id); setActiveTab('riwayat_stok'); }}
-                                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '8px 10px', border: 'none', background: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, color: 'var(--color-text)', cursor: 'pointer', textAlign: 'left' }}
-                                >
-                                  <History size={14} style={{ color: 'var(--color-primary)' }} /> Riwayat Stok
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => { setOpenMenuId(null); setFotoProduct(p); }}
-                                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '8px 10px', border: 'none', background: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, color: 'var(--color-text)', cursor: 'pointer', textAlign: 'left' }}
-                                >
-                                  <ImageIcon size={14} /> Upload Foto
-                                </button>
-                                <div style={{ height: 1, background: 'var(--color-border)', margin: '2px 4px' }} />
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => { setOpenMenuId(null); handleDelete(p.id, p.name); }}
-                                  disabled={deletingId === p.id}
-                                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '8px 10px', border: 'none', background: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, color: 'var(--color-error)', cursor: 'pointer', textAlign: 'left' }}
-                                >
-                                  <Trash2 size={14} /> Hapus Produk
-                                </button>
-                              </div>
-                              </>
-                            )}
                           </div>
                         </td>
                     </tr>
@@ -2040,5 +2108,19 @@ export default function ProdukPage() {
         )}
       </div>
     </>
+  );
+}
+
+export default function ProdukPage() {
+  return (
+    <Suspense
+      fallback={
+        <div style={{ padding: 'var(--space-6)', color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>
+          Memuat halaman Produk...
+        </div>
+      }
+    >
+      <ProdukPageContent />
+    </Suspense>
   );
 }

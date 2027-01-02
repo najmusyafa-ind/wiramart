@@ -2006,7 +2006,7 @@ export default function NotaBelanjaPanel({ portalRole, onOpexSynced }: NotaBelan
             padding: 16,
           }}
         >
-          <div className="card" style={{ width: '100%', maxWidth: 420, borderRadius: 14 }}>
+          <div className="card" style={{ width: '100%', maxWidth: 420, maxHeight: '90dvh', overflowY: 'auto', borderRadius: 14 }}>
             <div className="card-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <h3 id={`${uid}-del-title`} style={{ margin: 0, fontSize: '0.94rem', fontWeight: 800, color: 'var(--color-error)' }}>
                 Hapus Arsip Nota
@@ -2016,7 +2016,18 @@ export default function NotaBelanjaPanel({ portalRole, onOpexSynced }: NotaBelan
                 onClick={() => setDeletingItem(null)}
                 disabled={submittingDelete}
                 aria-label="Tutup konfirmasi hapus"
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: 'var(--color-text-muted)',
+                  minWidth: 44,
+                  minHeight: 44,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
               >
                 <X size={18} aria-hidden="true" />
               </button>

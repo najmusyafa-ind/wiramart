@@ -208,10 +208,10 @@ export default function IdleTimeoutGuard({
       aria-label="Peringatan sesi hampir berakhir"
       style={{
         position: 'fixed',
-        bottom: 20,
-        right: 20,
+        bottom: 'calc(84px + env(safe-area-inset-bottom, 0px))',
+        right: 12,
         zIndex: 9999,
-        maxWidth: 380,
+        width: 'min(380px, calc(100vw - 24px))',
         background: '#1e293b',
         color: '#f8fafc',
         borderRadius: 12,
@@ -219,6 +219,7 @@ export default function IdleTimeoutGuard({
         boxShadow: '0 12px 32px rgba(15, 23, 42, 0.28)',
         border: '1px solid rgba(251, 191, 36, 0.45)',
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
         gap: 12,
         fontSize: '0.85rem',
@@ -239,8 +240,11 @@ export default function IdleTimeoutGuard({
         style={{
           display: 'inline-flex',
           alignItems: 'center',
+          justifyContent: 'center',
           gap: 6,
           padding: '8px 12px',
+          minHeight: 44,
+          minWidth: 44,
           borderRadius: 8,
           border: 'none',
           background: '#f59e0b',

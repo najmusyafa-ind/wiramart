@@ -5,7 +5,8 @@
 // STANDAR: 2-Layer Executive Separation, Zero-Trust ACID Verification, Clean UI
 // =============================================================
 
-import { useState, useEffect, useRef } from 'react';
+import { Suspense, useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   Truck,
   CheckCircle2,
@@ -212,10 +213,13 @@ async function requestFefoReports(status: string, searchQuery: string, signal?: 
   return json.success && json.data ? ((json.data.items || []) as ConditionReportItem[]) : null;
 }
 
-export default function GudangApprovalPage() {
+function GudangApprovalPageContent() {
   const { isManager } = useAdmin();
+  const searchParams = useSearchParams();
+  const searchParamsKey = searchParams.toString();
   // Top Level Section Switch
   const [mainSection, setMainSection] = useState<'PENERIMAAN' | 'FEFO' | 'SUPPLIERS' | 'MUTASI'>('PENERIMAAN');
+  const [urlSyncTick, setUrlSyncTick] = useState(0);
 
   // ── State MOD (Manager on Duty) ──────────────────────────────
   const [modStatus, setModStatus] = useState<ModTodayStatus | null>(null);
@@ -657,6 +661,85 @@ export default function GudangApprovalPage() {
   }, [isManager]);
 
   useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams(searchParamsKey);
+    const tabParam = params.get('tab')?.toLowerCase().trim() ?? '';
+    const statusParam = params.get('status')?.trim() ?? '';
+    const qParam = params.get('q') ?? params.get('search');
+
+    let targetSection: 'PENERIMAAN' | 'FEFO' | 'SUPPLIERS' | 'MUTASI' | null = null;
+    if (tabParam === 'penerimaan') targetSection = 'PENERIMAAN';
+    else if (tabParam === 'fefo') targetSection = 'FEFO';
+    else if (tabParam === 'suppliers' || tabParam === 'supplier' || tabParam === 'pemasok') {
+      targetSection = 'SUPPLIERS';
+    } else if ((tabParam === 'mutasi' || tabParam === 'mutasi_stok') && isManager) {
+      targetSection = 'MUTASI';
+    }
+
+    if (targetSection || statusParam || qParam !== null) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        if (targetSection) {
+          setMainSection(targetSection);
+        }
+
+        if (statusParam) {
+          const lowerStatus = statusParam.toLowerCase();
+          const upperStatus = statusParam.toUpperCase();
+          if (
+            targetSection === 'PENERIMAAN' ||
+            (!targetSection &&
+              (lowerStatus === 'submitted' ||
+                lowerStatus === 'semua' ||
+                lowerStatus === 'approved' ||
+                lowerStatus === 'revised' ||
+                lowerStatus === 'rejected'))
+          ) {
+            if (
+              lowerStatus === 'submitted' ||
+              lowerStatus === 'semua' ||
+              lowerStatus === 'approved' ||
+              lowerStatus === 'revised' ||
+              lowerStatus === 'rejected'
+            ) {
+              setActiveTab(lowerStatus);
+            }
+          }
+          if (targetSection === 'FEFO') {
+            if (
+              upperStatus === 'PERLU_TINDAKAN' ||
+              upperStatus === 'ALERT_ONLY' ||
+              upperStatus === 'SUBMITTED' ||
+              upperStatus === 'APPROVED' ||
+              upperStatus === 'EXECUTED'
+            ) {
+              setFefoStatusFilter(upperStatus);
+            } else if (lowerStatus === 'semua') {
+              setFefoStatusFilter('semua');
+            }
+          }
+        }
+
+        if (qParam !== null) {
+          if (targetSection === 'SUPPLIERS') {
+            supplierSearchRef.current = qParam;
+            setSupplierSearch(qParam);
+            setUrlSyncTick((t) => t + 1);
+          } else if (targetSection === 'FEFO') {
+            fefoSearchRef.current = qParam;
+            setFefoSearch(qParam);
+            setUrlSyncTick((t) => t + 1);
+          }
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParamsKey, isManager]);
+
+  useEffect(() => {
     const controller = new AbortController();
 
     if (mainSection === 'PENERIMAAN') {
@@ -695,7 +778,7 @@ export default function GudangApprovalPage() {
     }
 
     return () => controller.abort();
-  }, [activeTab, fefoStatusFilter, mainSection]);
+  }, [activeTab, fefoStatusFilter, mainSection, urlSyncTick]);
 
 
   // Handle Keputusan Pengelola (Peringatan Kedaluwarsa & Diskon Cepat)
@@ -3420,5 +3503,19 @@ export default function GudangApprovalPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function GudangApprovalPage() {
+  return (
+    <Suspense
+      fallback={
+        <div style={{ padding: 'var(--space-6)', color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>
+          Memuat halaman Persetujuan Gudang...
+        </div>
+      }
+    >
+      <GudangApprovalPageContent />
+    </Suspense>
   );
 }

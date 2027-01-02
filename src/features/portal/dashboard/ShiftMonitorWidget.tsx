@@ -510,7 +510,7 @@ export default function ShiftMonitorWidget() {
             padding: 16,
           }}
         >
-          <div className="card" style={{ width: '100%', maxWidth: 440, borderRadius: 14 }}>
+          <div className="card" style={{ width: '100%', maxWidth: 440, maxHeight: '90dvh', overflowY: 'auto', borderRadius: 14 }}>
             <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 id={`${uid}-void-title`} style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: 'var(--color-error)', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <ShieldAlert size={16} aria-hidden="true" /> Batalkan Transaksi (VOID Cepat)
@@ -520,7 +520,18 @@ export default function ShiftMonitorWidget() {
                 onClick={() => setVoidTarget(null)}
                 disabled={voiding}
                 aria-label="Tutup modal void"
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: 'var(--color-text-muted)',
+                  minWidth: 44,
+                  minHeight: 44,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
               >
                 <X size={18} aria-hidden="true" />
               </button>

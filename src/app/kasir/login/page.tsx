@@ -779,6 +779,7 @@ export default function KasirLoginPage() {
             type="button"
             onClick={() => { setActiveTab('presensi'); setError(null); }}
             style={{
+              minHeight: 44,
               padding: '8px 12px',
               borderRadius: 'var(--radius-md)',
               border: 'none',
@@ -802,6 +803,7 @@ export default function KasirLoginPage() {
             type="button"
             onClick={() => { setActiveTab('pos'); setPresensiError(null); setPresensiSuccessMsg(null); }}
             style={{
+              minHeight: 44,
               padding: '8px 12px',
               borderRadius: 'var(--radius-md)',
               border: 'none',
@@ -1480,7 +1482,7 @@ export default function KasirLoginPage() {
                       justifyContent: 'center',
                       gap: 6,
                       fontSize: 'var(--text-xs)',
-                      minHeight: 42,
+                      minHeight: 44,
                       width: '100%',
                       fontWeight: 700,
                     }}
@@ -1515,7 +1517,7 @@ export default function KasirLoginPage() {
                       justifyContent: 'center',
                       gap: 6,
                       fontSize: '11px',
-                      minHeight: 40,
+                      minHeight: 44,
                       width: '100%',
                     }}
                   >
@@ -1762,6 +1764,8 @@ export default function KasirLoginPage() {
               style={{
                 maxWidth: 380,
                 width: '100%',
+                maxHeight: '90dvh',
+                overflowY: 'auto',
                 backgroundColor: 'white',
                 borderRadius: 'var(--radius-xl)',
                 padding: 'var(--space-5)',
@@ -2193,9 +2197,9 @@ export default function KasirLoginPage() {
                         style={{
                           minHeight: 44,
                           paddingLeft: 'calc(var(--space-3) + 15px + var(--space-2))',
-                          paddingRight: 46,
+                          paddingRight: 48,
                           fontFamily: 'var(--font-mono)',
-                          letterSpacing: showIzinNewPin ? '0.15em' : '0.25em',
+                          letterSpacing: izinNewPin.length > 0 ? (showIzinNewPin ? '0.15em' : '0.25em') : 'normal',
                         }}
                       />
                       <button
@@ -2212,9 +2216,9 @@ export default function KasirLoginPage() {
                           background: 'transparent',
                           color: 'var(--color-text-muted)',
                           cursor: submittingIzin ? 'not-allowed' : 'pointer',
-                          minWidth: 40,
-                          minHeight: 40,
-                          display: 'flex',
+                          minWidth: 44,
+                          minHeight: 44,
+                          display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
                         }}
@@ -2250,7 +2254,7 @@ export default function KasirLoginPage() {
                       style={{
                         minHeight: 44,
                         fontFamily: 'var(--font-mono)',
-                        letterSpacing: showIzinNewPin ? '0.15em' : '0.25em',
+                        letterSpacing: izinConfirmNewPin.length > 0 ? (showIzinNewPin ? '0.15em' : '0.25em') : 'normal',
                       }}
                     />
                   </div>
@@ -2295,9 +2299,9 @@ export default function KasirLoginPage() {
                       style={{
                         minHeight: 44,
                         paddingLeft: 'calc(var(--space-3) + 15px + var(--space-2))',
-                        paddingRight: 46,
+                        paddingRight: 48,
                         fontFamily: 'var(--font-mono)',
-                        letterSpacing: showIzinPin ? '0.15em' : '0.25em',
+                        letterSpacing: izinPin.length > 0 ? (showIzinPin ? '0.15em' : '0.25em') : 'normal',
                       }}
                     />
                     <button
@@ -2314,9 +2318,9 @@ export default function KasirLoginPage() {
                         background: 'transparent',
                         color: 'var(--color-text-muted)',
                         cursor: submittingIzin ? 'not-allowed' : 'pointer',
-                        minWidth: 40,
-                        minHeight: 40,
-                        display: 'flex',
+                        minWidth: 44,
+                        minHeight: 44,
+                        display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}
@@ -2593,9 +2597,9 @@ export default function KasirLoginPage() {
                       disabled={isLoading}
                       style={{
                         paddingLeft: 'calc(var(--space-3) + 16px + var(--space-2))',
-                        paddingRight: '42px',
+                        paddingRight: 48,
                         fontFamily: 'var(--font-mono)',
-                        letterSpacing: showPin ? '0.15em' : '0.25em',
+                        letterSpacing: pin.length > 0 ? (showPin ? '0.15em' : '0.25em') : 'normal',
                       }}
                     />
                     <button
@@ -2604,16 +2608,19 @@ export default function KasirLoginPage() {
                       aria-label={showPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
                       style={{
                         position: 'absolute',
-                        right: '8px',
+                        right: 4,
                         top: '50%',
                         transform: 'translateY(-50%)',
                         border: 'none',
                         background: 'transparent',
                         color: 'var(--color-text-muted)',
                         cursor: 'pointer',
-                        padding: '4px',
-                        display: 'flex',
+                        minWidth: 44,
+                        minHeight: 44,
+                        padding: 0,
+                        display: 'inline-flex',
                         alignItems: 'center',
+                        justifyContent: 'center',
                       }}
                     >
                       {showPin ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
@@ -2779,7 +2786,7 @@ export default function KasirLoginPage() {
                               disabled={isLoading}
                               style={{
                                 paddingLeft: 'calc(var(--space-3) + 16px + var(--space-2))',
-                                paddingRight: '42px',
+                                paddingRight: 48,
                                 fontFamily: 'var(--font-mono)',
                               }}
                             />
@@ -2789,16 +2796,19 @@ export default function KasirLoginPage() {
                               aria-label={showNewPin ? 'Sembunyikan PIN baru' : 'Tampilkan PIN baru'}
                               style={{
                                 position: 'absolute',
-                                right: '8px',
+                                right: 4,
                                 top: '50%',
                                 transform: 'translateY(-50%)',
                                 border: 'none',
                                 background: 'transparent',
                                 color: 'var(--color-text-muted)',
                                 cursor: 'pointer',
-                                padding: '4px',
-                                display: 'flex',
+                                minWidth: 44,
+                                minHeight: 44,
+                                padding: 0,
+                                display: 'inline-flex',
                                 alignItems: 'center',
+                                justifyContent: 'center',
                               }}
                             >
                               {showNewPin ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
@@ -2917,7 +2927,16 @@ export default function KasirLoginPage() {
               <Link
                 href="/gudang/login"
                 className="btn btn-sm btn-primary"
-                style={{ fontSize: '0.72rem', fontWeight: 700, whiteSpace: 'nowrap', padding: '6px 12px' }}
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  padding: '6px 12px',
+                  minHeight: 44,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
               >
                 Portal Gudang →
               </Link>

@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback, useId, useMemo } from 'react';
+import { Suspense, useState, useEffect, useCallback, useId, useMemo } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   ClipboardList,
   Search,
@@ -957,6 +958,8 @@ function EditAttendanceModal({
           padding: '20px',
           width: '100%',
           maxWidth: '440px',
+          maxHeight: '90dvh',
+          overflowY: 'auto',
           boxShadow: '0 20px 25px -5px rgba(0,0,0,0.12)',
         }}
       >
@@ -974,8 +977,8 @@ function EditAttendanceModal({
             onClick={onClose}
             aria-label="Tutup"
             style={{
-              width: 30,
-              height: 30,
+              minWidth: 44,
+              minHeight: 44,
               borderRadius: '8px',
               border: '1px solid #e2e8f0',
               background: '#ffffff',
@@ -984,9 +987,10 @@ function EditAttendanceModal({
               justifyContent: 'center',
               cursor: 'pointer',
               color: '#475569',
+              flexShrink: 0,
             }}
           >
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
 
@@ -1185,8 +1189,10 @@ async function requestAttendanceData(
 }
 
 // ─── Main Absensi Page Component ──────────────────────────────
-export default function AbsensiPage() {
+function AbsensiPageContent() {
   const { isManager } = useAdmin();
+  const searchParams = useSearchParams();
+  const searchParamsKey = searchParams.toString();
   // Navigation tab: 'absensi' (Admin Shift & Manager) vs 'bagi_hasil' (eksklusif Manager)
   const [activeTab, setActiveTab] = useState<'absensi' | 'bagi_hasil'>('absensi');
 
@@ -1217,6 +1223,36 @@ export default function AbsensiPage() {
   const [exportLoading, setExportLoading] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingRecord, setEditingRecord] = useState<AttendanceRecord | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const sp = new URLSearchParams(searchParamsKey);
+    const tabParam = sp.get('tab')?.toLowerCase().trim() ?? '';
+    const viewParam = sp.get('view')?.toLowerCase().trim() ?? '';
+    const qParam = sp.get('q') ?? sp.get('search');
+
+    const nextTab: 'absensi' | 'bagi_hasil' | null =
+      tabParam === 'bagi_hasil' && isManager
+        ? 'bagi_hasil'
+        : tabParam === 'absensi'
+          ? 'absensi'
+          : null;
+    const nextView: 'summary' | 'logs' | null =
+      viewParam === 'logs' || viewParam === 'summary' ? viewParam : null;
+
+    if (nextTab || nextView || qParam !== null) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        if (nextTab) setActiveTab(nextTab);
+        if (nextView) setSubView(nextView);
+        if (qParam !== null) setSearchQ(qParam);
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParamsKey, isManager]);
 
   const applyAttendanceResult = useCallback((result: AttendanceFetchResult) => {
     if (!result.ok) {
@@ -2469,5 +2505,19 @@ export default function AbsensiPage() {
         </>
       )}
     </div>
+  );
+}
+
+export default function AbsensiPage() {
+  return (
+    <Suspense
+      fallback={
+        <div style={{ padding: 'var(--space-6)', color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>
+          Memuat halaman Absensi...
+        </div>
+      }
+    >
+      <AbsensiPageContent />
+    </Suspense>
   );
 }

@@ -12,7 +12,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { clearIdleStorage } from '@/lib/utils/idle-timeout';
 import {
-  Boxes,
   KeyRound,
   ShieldCheck,
   User,
@@ -25,7 +24,6 @@ import {
   Loader2,
   ArrowRight,
   ArrowLeft,
-  Sparkles,
 } from 'lucide-react';
 
 export default function GudangLoginPage() {
@@ -237,13 +235,14 @@ export default function GudangLoginPage() {
               setErrorMsg(null);
             }}
             style={{
+              minHeight: 44,
               padding: '8px 12px',
               borderRadius: 'var(--radius-md)',
               border: 'none',
               cursor: 'pointer',
               fontWeight: mode === 'login' ? 'var(--weight-bold)' : 'var(--weight-medium)',
               fontSize: 'var(--text-xs)',
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 6,
@@ -263,13 +262,14 @@ export default function GudangLoginPage() {
               setErrorMsg(null);
             }}
             style={{
+              minHeight: 44,
               padding: '8px 12px',
               borderRadius: 'var(--radius-md)',
               border: 'none',
               cursor: 'pointer',
               fontWeight: mode === 'setup' ? 'var(--weight-bold)' : 'var(--weight-medium)',
               fontSize: 'var(--text-xs)',
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 6,
@@ -394,7 +394,10 @@ export default function GudangLoginPage() {
                     style={{
                       background: 'none',
                       border: 'none',
-                      padding: 0,
+                      minHeight: 44,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      padding: '0 8px',
                       fontSize: '0.72rem',
                       color: 'var(--color-primary)',
                       cursor: 'pointer',
@@ -431,8 +434,8 @@ export default function GudangLoginPage() {
                     disabled={isLoading}
                     style={{
                       paddingLeft: 'calc(var(--space-3) + 16px + var(--space-2))',
-                      paddingRight: 'calc(var(--space-3) + 20px + var(--space-2))',
-                      letterSpacing: showPin ? 'normal' : '0.2em',
+                      paddingRight: 48,
+                      letterSpacing: loginForm.pin.length > 0 ? (showPin ? 'normal' : '0.2em') : 'normal',
                       fontFamily: showPin ? 'inherit' : 'monospace',
                     }}
                   />
@@ -442,16 +445,19 @@ export default function GudangLoginPage() {
                     aria-label={showPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
                     style={{
                       position: 'absolute',
-                      right: 'var(--space-3)',
+                      right: 4,
                       top: '50%',
                       transform: 'translateY(-50%)',
                       background: 'none',
                       border: 'none',
                       color: 'var(--color-text-muted)',
                       cursor: 'pointer',
+                      minWidth: 44,
+                      minHeight: 44,
                       padding: 0,
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
+                      justifyContent: 'center',
                     }}
                   >
                     {showPin ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -580,7 +586,7 @@ export default function GudangLoginPage() {
                     id={setupProdiId}
                     type="text"
                     className="form-input"
-                    placeholder="Contoh: Manajemen / Teknik Informatika"
+                    placeholder="Contoh: Manajemen"
                     value={setupForm.programStudi}
                     onChange={(e) => setSetupForm((prev) => ({ ...prev, programStudi: e.target.value }))}
                     required
@@ -621,8 +627,8 @@ export default function GudangLoginPage() {
                     disabled={isLoading}
                     style={{
                       paddingLeft: 'calc(var(--space-3) + 16px + var(--space-2))',
-                      paddingRight: 'calc(var(--space-3) + 20px + var(--space-2))',
-                      letterSpacing: showPin ? 'normal' : '0.2em',
+                      paddingRight: 48,
+                      letterSpacing: setupForm.pin.length > 0 ? (showPin ? 'normal' : '0.2em') : 'normal',
                       fontFamily: showPin ? 'inherit' : 'monospace',
                     }}
                   />
@@ -632,16 +638,19 @@ export default function GudangLoginPage() {
                     aria-label={showPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
                     style={{
                       position: 'absolute',
-                      right: 'var(--space-3)',
+                      right: 4,
                       top: '50%',
                       transform: 'translateY(-50%)',
                       background: 'none',
                       border: 'none',
                       color: 'var(--color-text-muted)',
                       cursor: 'pointer',
+                      minWidth: 44,
+                      minHeight: 44,
                       padding: 0,
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
+                      justifyContent: 'center',
                     }}
                   >
                     {showPin ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -680,8 +689,8 @@ export default function GudangLoginPage() {
                     disabled={isLoading}
                     style={{
                       paddingLeft: 'calc(var(--space-3) + 16px + var(--space-2))',
-                      paddingRight: 'calc(var(--space-3) + 20px + var(--space-2))',
-                      letterSpacing: showConfirmPin ? 'normal' : '0.2em',
+                      paddingRight: 48,
+                      letterSpacing: setupForm.confirmPin.length > 0 ? (showConfirmPin ? 'normal' : '0.2em') : 'normal',
                       fontFamily: showConfirmPin ? 'inherit' : 'monospace',
                     }}
                   />
@@ -691,16 +700,19 @@ export default function GudangLoginPage() {
                     aria-label={showConfirmPin ? 'Sembunyikan konfirmasi PIN' : 'Tampilkan konfirmasi PIN'}
                     style={{
                       position: 'absolute',
-                      right: 'var(--space-3)',
+                      right: 4,
                       top: '50%',
                       transform: 'translateY(-50%)',
                       background: 'none',
                       border: 'none',
                       color: 'var(--color-text-muted)',
                       cursor: 'pointer',
+                      minWidth: 44,
+                      minHeight: 44,
                       padding: 0,
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
+                      justifyContent: 'center',
                     }}
                   >
                     {showConfirmPin ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -749,6 +761,8 @@ export default function GudangLoginPage() {
               fontWeight: 'var(--weight-semibold)',
               display: 'inline-flex',
               alignItems: 'center',
+              minHeight: 44,
+              padding: '0 4px',
               gap: 4,
             }}
           >

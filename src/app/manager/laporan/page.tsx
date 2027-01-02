@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useId, useCallback, useRef, useMemo } from 'react';
+import { Suspense, useState, useEffect, useId, useCallback, useRef, useMemo } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   BarChart3,
   TrendingUp,
@@ -209,6 +210,8 @@ function VoidModal({ transaction, onClose, onSuccess }: VoidModalProps) {
         className="card"
         style={{
           width: '100%', maxWidth: 440,
+          maxHeight: '90dvh',
+          overflowY: 'auto',
           animation: 'slideUpFade 0.2s var(--ease-out-expo)',
         }}
       >
@@ -223,9 +226,21 @@ function VoidModal({ transaction, onClose, onSuccess }: VoidModalProps) {
             Batalkan Transaksi (Void)
           </h2>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Tutup modal"
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', display: 'flex' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--color-text-muted)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minWidth: 44,
+              minHeight: 44,
+              borderRadius: 'var(--radius-md)',
+            }}
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -321,11 +336,23 @@ function VoidModal({ transaction, onClose, onSuccess }: VoidModalProps) {
   );
 }
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidIsoDate(val: string): boolean {
+  if (!ISO_DATE_RE.test(val)) return false;
+  const [y, m, d] = val.split('-').map(Number);
+  if (!y || !m || !d) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === val;
+}
+
 // ─────────────────────────────────────────────────────────────
 // Main Page
 // ─────────────────────────────────────────────────────────────
-export default function LaporanPage() {
+function LaporanPageContent() {
   const uid = useId();
+  const searchParams = useSearchParams();
+  const searchParamsKey = searchParams.toString();
   const [mainTab, setMainTab] = useState<'keuangan' | 'shift_gaji' | 'transaksi_qris' | 'stok_log' | 'nota_belanja'>('keuangan');
   const [shiftSubTab, setShiftSubTab] = useState<'slip_shift' | 'harian_shift' | 'rekap_kasir'>('slip_shift');
   const [stokLogSubTab, setStokLogSubTab] = useState<'mutasi_stok' | 'rekap_supplier' | 'log_sistem'>('mutasi_stok');
@@ -354,41 +381,68 @@ export default function LaporanPage() {
   const [voidTarget, setVoidTarget] = useState<RecentTransaction | null>(null);
   const [showTutupBuku, setShowTutupBuku] = useState(false);
 
-  // Sync tab jika dibuka via query parameter ?tab=... (async microtask agar bebas setState-in-effect)
+  // Sync tab & periode via useSearchParams() (async microtask agar bebas setState-in-effect)
   useEffect(() => {
     let cancelled = false;
-    if (typeof window !== 'undefined') {
-      const tabParam = new URLSearchParams(window.location.search).get('tab');
-      if (tabParam) {
-        Promise.resolve().then(() => {
-          if (cancelled) return;
-          if (tabParam === 'transaksi_qris' || tabParam === 'qris') {
-            setMainTab('transaksi_qris');
-          } else if (tabParam === 'shift_gaji' || tabParam === 'rekap_shift') {
-            setMainTab('shift_gaji');
-            setShiftSubTab('slip_shift');
-          } else if (tabParam === 'rekap_kasir') {
-            setMainTab('shift_gaji');
-            setShiftSubTab('rekap_kasir');
-          } else if (tabParam === 'mutasi' || tabParam === 'mutasi_stok' || tabParam === 'stok_log') {
-            setMainTab('stok_log');
-            setStokLogSubTab('mutasi_stok');
-          } else if (tabParam === 'rekap_supplier' || tabParam === 'setoran_supplier' || tabParam === 'supplier') {
-            setMainTab('stok_log');
-            setStokLogSubTab('rekap_supplier');
-          } else if (tabParam === 'jejak_transaksi' || tabParam === 'log_sistem') {
-            setMainTab('stok_log');
-            setStokLogSubTab('log_sistem');
-          } else if (tabParam === 'nota_belanja' || tabParam === 'nota') {
-            setMainTab('nota_belanja');
-          }
-        });
-      }
+    const sp = new URLSearchParams(searchParamsKey);
+    const tabParam = sp.get('tab')?.toLowerCase().trim() ?? '';
+    const periodParam = sp.get('period')?.toLowerCase().trim() ?? '';
+    const dateFromParam = sp.get('dateFrom')?.trim() ?? '';
+    const dateToParam = sp.get('dateTo')?.trim() ?? '';
+
+    const validPeriod = PERIODS.find((p) => p.key === periodParam)?.key ?? null;
+    const validCustomRange =
+      isValidIsoDate(dateFromParam) &&
+      isValidIsoDate(dateToParam) &&
+      dateFromParam <= dateToParam;
+
+    if (tabParam || validPeriod || validCustomRange) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        if (tabParam === 'keuangan') {
+          setMainTab('keuangan');
+        } else if (tabParam === 'transaksi_qris' || tabParam === 'qris') {
+          setMainTab('transaksi_qris');
+        } else if (tabParam === 'shift_gaji' || tabParam === 'rekap_shift') {
+          setMainTab('shift_gaji');
+          setShiftSubTab('slip_shift');
+        } else if (tabParam === 'harian_shift') {
+          setMainTab('shift_gaji');
+          setShiftSubTab('harian_shift');
+        } else if (tabParam === 'rekap_kasir') {
+          setMainTab('shift_gaji');
+          setShiftSubTab('rekap_kasir');
+        } else if (tabParam === 'mutasi' || tabParam === 'mutasi_stok' || tabParam === 'stok_log') {
+          setMainTab('stok_log');
+          setStokLogSubTab('mutasi_stok');
+        } else if (tabParam === 'rekap_supplier' || tabParam === 'setoran_supplier' || tabParam === 'supplier') {
+          setMainTab('stok_log');
+          setStokLogSubTab('rekap_supplier');
+        } else if (tabParam === 'jejak_transaksi' || tabParam === 'log_sistem') {
+          setMainTab('stok_log');
+          setStokLogSubTab('log_sistem');
+        } else if (tabParam === 'nota_belanja' || tabParam === 'nota') {
+          setMainTab('nota_belanja');
+        }
+
+        if (validCustomRange) {
+          setDraftFrom(dateFromParam);
+          setDraftTo(dateToParam);
+          setAppliedFrom(dateFromParam);
+          setAppliedTo(dateToParam);
+          setUseCustomDates(true);
+          setDateFormError('');
+        } else if (validPeriod) {
+          setUseCustomDates(false);
+          setPeriod(validPeriod);
+          setDateFormError('');
+        }
+      });
     }
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [searchParamsKey]);
 
   const queryString = useMemo(() => {
     const qs = new URLSearchParams();
@@ -1308,5 +1362,19 @@ export default function LaporanPage() {
         )}
       </div>
     </>
+  );
+}
+
+export default function LaporanPage() {
+  return (
+    <Suspense
+      fallback={
+        <div style={{ padding: 'var(--space-6)', color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>
+          Memuat halaman Laporan...
+        </div>
+      }
+    >
+      <LaporanPageContent />
+    </Suspense>
   );
 }
