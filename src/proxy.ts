@@ -137,8 +137,8 @@ async function handleProxy(request: NextRequest): Promise<NextResponse> {
     return NextResponse.next();
   }
 
-  // --- Maintenance page: selalu accessible ---
-  if (pathname === '/maintenance') {
+  // --- Maintenance & PWA offline fallback: selalu accessible tanpa redirect ---
+  if (pathname === '/maintenance' || pathname === '/offline.html') {
     return NextResponse.next();
   }
 

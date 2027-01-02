@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#15803d" />
+    <title>Koneksi Terputus | Wiramart UNPERBA</title>
+    <style>
+      :root {
+        --brand: #15803d;
+        --brand-hover: #166534;
+        --brand-soft: #dcfce7;
+        --bg: #f1f5f9;
+        --surface: #ffffff;
+        --border: #e2e8f0;
+        --text-main: #0f172a;
+        --text-muted: #475569;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: var(--bg);
+        color: var(--text-main);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .card {
+        width: 100%;
+        max-width: 400px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 32px 24px;
+        text-align: center;
+        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+      }
+
+      .brand-tag {
+        display: inline-block;
+        padding: 5px 12px;
+        margin-bottom: 18px;
+        border-radius: 999px;
+        background: var(--brand-soft);
+        color: var(--brand-hover);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+
+      .icon-wrap {
+        width: 64px;
+        height: 64px;
+        margin: 0 auto 18px;
+        border-radius: 50%;
+        background: var(--brand-soft);
+        color: var(--brand);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      h1 {
+        margin: 0 0 10px;
+        font-size: 20px;
+        font-weight: 800;
+        line-height: 1.3;
+        letter-spacing: -0.02em;
+      }
+
+      p {
+        margin: 0 0 24px;
+        font-size: 14px;
+        line-height: 1.55;
+        color: var(--text-muted);
+      }
+
+      .btn-retry {
+        width: 100%;
+        min-height: 48px;
+        padding: 12px 20px;
+        border: none;
+        border-radius: 12px;
+        background: var(--brand);
+        color: #ffffff;
+        font-family: inherit;
+        font-size: 15px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background-color 0.15s ease, transform 0.15s ease;
+      }
+
+      .btn-retry:hover {
+        background: var(--brand-hover);
+      }
+
+      .btn-retry:active {
+        transform: scale(0.98);
+      }
+
+      .btn-retry:focus-visible {
+        outline: 3px solid rgba(21, 128, 61, 0.45);
+        outline-offset: 2px;
+      }
+
+      .hint {
+        margin: 16px 0 0;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="brand-tag">Wiramart UNPERBA</div>
+      <div class="icon-wrap" aria-hidden="true">
+        <svg
+          width="30"
+          height="30"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M2 2l20 20" />
+          <path d="M8.5 16.5a5 5 0 0 1 7 0" />
+          <path d="M2 8.82a15 15 0 0 1 4.17-2.65" />
+          <path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76" />
+          <path d="M16.85 11.25a10 10 0 0 1 2.22 1.68" />
+          <path d="M5 12.86a10 10 0 0 1 5.17-2.69" />
+          <line x1="12" y1="20" x2="12.01" y2="20" />
+        </svg>
+      </div>
+      <h1>Koneksi Internet Terputus</h1>
+      <p>
+        Halaman Wiramart memerlukan koneksi internet aktif agar harga, stok produk, dan status pesanan tetap akurat. Periksa jaringan Wi-Fi atau data seluler Anda, lalu muat ulang halaman.
+      </p>
+      <button type="button" class="btn-retry" onclick="window.location.reload()">
+        Coba Lagi
+      </button>
+      <p class="hint">Layanan pesan antar kampus resmi UKM Kewirausahaan UNPERBA.</p>
+    </main>
+  </body>
+</html>

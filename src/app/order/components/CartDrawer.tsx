@@ -233,7 +233,15 @@ export default function CartDrawer() {
                       >
                         <Minus size={14} aria-hidden="true" />
                       </button>
-                      <span style={{ minWidth: 24, textAlign: 'center', fontWeight: 700, fontSize: 13.5 }}>
+                      <span
+                        style={{
+                          minWidth: 24,
+                          textAlign: 'center',
+                          fontWeight: 700,
+                          fontSize: 13.5,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
                         {item.quantity}
                       </span>
                       <button

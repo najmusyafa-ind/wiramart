@@ -8,13 +8,12 @@
 import React, { useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { ShoppingBag, Search, X, User, Footprints, ArrowRight, Sparkles, Download } from 'lucide-react';
+import { ShoppingBag, Search, X, User, Footprints, ArrowRight, Download } from 'lucide-react';
 import { useCart } from '@/features/order/cart.context';
 
 interface KatalogHeaderProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
-  onOpenWelcome?: () => void;
   onInstallPwa?: () => void;
   canShowInstallBtn?: boolean;
   hasNativeInstallPrompt?: boolean;
@@ -47,7 +46,6 @@ function getBannerSnapshot(): boolean {
 export default function KatalogHeader({
   searchQuery,
   onSearchChange,
-  onOpenWelcome,
   onInstallPwa,
   canShowInstallBtn = false,
   hasNativeInstallPrompt = false,
@@ -96,18 +94,6 @@ export default function KatalogHeader({
               <span>Install</span>
             </button>
           )}
-          {onOpenWelcome && (
-            <button
-              type="button"
-              onClick={onOpenWelcome}
-              className="pwa-welcome-trigger"
-              title="Tampilkan layar sambutan Wiramart"
-              aria-label="Sambutan Wiramart"
-            >
-              <Sparkles size={13} />
-              <span>Sambutan</span>
-            </button>
-          )}
           {isLoadingBuyer ? (
             <div style={{ width: 80, height: 28, background: 'var(--pwa-surface-muted)', borderRadius: 999 }} />
           ) : buyer ? (
@@ -141,7 +127,6 @@ export default function KatalogHeader({
           </div>
           <div className="pwa-campus-banner-content">
             <div className="pwa-hero-pill-tag">
-              <Sparkles size={11} />
               <span>RUNNER KAMPUS SIAP ANTAR</span>
             </div>
             <strong>Pesan dari Kelas, Diantar Naik Tangga!</strong>
@@ -157,9 +142,12 @@ export default function KatalogHeader({
               color: 'white',
               borderRadius: 6,
               padding: '4px 6px',
+              minWidth: 44,
+              minHeight: 44,
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
+              justifyContent: 'center',
               flexShrink: 0,
             }}
           >
@@ -172,6 +160,8 @@ export default function KatalogHeader({
       <div className="pwa-search-box">
         <Search size={16} className="pwa-search-icon" />
         <input
+          id="pwa-catalog-search"
+          name="q"
           type="text"
           className="pwa-search-input"
           placeholder="Cari snack, kopi, roti, air mineral..."

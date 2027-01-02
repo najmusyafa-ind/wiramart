@@ -9,7 +9,6 @@ import {
   Award,
   ShieldCheck,
   TrendingUp,
-  Sparkles,
   ShoppingBag,
   Calendar,
   ArrowRight,
@@ -143,7 +142,7 @@ const DIVISIONS: DivisionItem[] = [
     number: 6,
     name: 'Divisi Kreativitas & Produksi',
     role: 'Inovasi & R&D Produk',
-    icon: Sparkles,
+    icon: Layers,
     duties: [
       'Mengembangkan ide kreatif dan inovatif untuk unit usaha baru.',
       'Memproduksi aset kreatif, kemasan, dan materi promosi visual.',
@@ -207,7 +206,7 @@ const ECOSYSTEM_FEATURES = [
   {
     icon: Briefcase,
     title: 'Laboratorium Praktik Bisnis Riil',
-    desc: 'Bukan sekadar kasir — Wiramart adalah inkubator langsung bagi mahasiswa untuk belajar manajemen stok, akuntansi ritel, dan kepemimpinan tim.',
+    desc: 'Laboratorium praktik bisnis langsung bagi mahasiswa untuk mengelola stok, pembukuan ritel, dan kerja tim operasional.',
   },
 ];
 
@@ -277,7 +276,7 @@ export default function LandingPage() {
       {/* ── ANNOUNCEMENT BAR ─────────────────────────────────── */}
       <aside className="lp-announcement" aria-label="Informasi resmi kampus">
         <span className="lp-announcement__badge">RESMI</span>
-        <span>Unit Kegiatan Mahasiswa Kewirausahaan — Universitas Perwira Purbalingga (UNPERBA)</span>
+        <span>Unit Kegiatan Mahasiswa Kewirausahaan, Universitas Perwira Purbalingga (UNPERBA)</span>
         <Star size={12} aria-hidden="true" className="lp-announcement__star" />
       </aside>
 
@@ -285,7 +284,7 @@ export default function LandingPage() {
       <header className={`lp-header${scrolled ? ' lp-header--scrolled' : ''}`} role="banner">
         <div className="lp-header__inner">
           {/* Logo & Brand */}
-          <Link href="/" className="lp-brand" aria-label="Wiramart UNPERBA — Beranda">
+          <Link href="/" className="lp-brand" aria-label="Wiramart UNPERBA - Beranda">
             <div className="lp-brand__logo">
               <Image
                 src="/logo.png"
@@ -308,7 +307,7 @@ export default function LandingPage() {
               type="button"
               onClick={handleInstallPwa}
               className="lp-mobile-install-btn"
-              aria-label="Download dan Install Aplikasi Wiramart di HP"
+              aria-label="Install App Wiramart di HP"
             >
               <Download size={14} aria-hidden="true" />
               <span>Install App</span>
@@ -360,7 +359,7 @@ export default function LandingPage() {
           <div className="lp-hero__bg" aria-hidden="true">
             <Image
               src="/unperba_campus.jpg"
-              alt="Gedung kampus Universitas Perwira Purbalingga (UNPERBA) — tampak depan dengan tulisan besar kuning UNIVERSITAS PERWIRA PURBALINGGA"
+              alt="Gedung kampus Universitas Perwira Purbalingga (UNPERBA), tampak depan dengan tulisan besar kuning UNIVERSITAS PERWIRA PURBALINGGA"
               fill
               sizes="100vw"
               style={{ objectFit: 'cover', objectPosition: 'center 60%' }}
@@ -376,7 +375,7 @@ export default function LandingPage() {
           <div className="lp-hero__content">
             {/* Pill Badge */}
             <div className="lp-hero__badge" aria-hidden="true">
-              <Sparkles size={13} />
+              <Store size={13} />
               <span>Inkubator Bisnis & Sistem POS Digital Kampus</span>
             </div>
 
@@ -475,7 +474,7 @@ export default function LandingPage() {
               <div className="lp-about__img-frame">
                 <Image
                   src="/unperba_campus.jpg"
-                  alt="Gedung kampus Universitas Perwira Purbalingga (UNPERBA) — tulisan kuning besar UNIVERSITAS PERWIRA PURBALINGGA di depan gedung"
+                  alt="Gedung kampus Universitas Perwira Purbalingga (UNPERBA), tulisan kuning besar UNIVERSITAS PERWIRA PURBALINGGA di depan gedung"
                   fill
                   sizes="(max-width: 768px) 100vw, 50vw"
                   style={{ objectFit: 'cover', objectPosition: 'center 55%' }}
@@ -507,7 +506,7 @@ export default function LandingPage() {
                 Berlokasi di jantung kota Purbalingga, <strong>Universitas Perwira Purbalingga (UNPERBA)</strong> adalah kampus yang berkomitmen mencetak lulusan unggul dan berjiwa wirausaha.
               </p>
               <p className="lp-about__desc">
-                Wiramart hadir sebagai unit bisnis riil di dalam kampus — sebuah ekosistem di mana mahasiswa bukan hanya belajar teori, melainkan langsung mempraktikkan manajemen ritel, keuangan digital, dan kepemimpinan organisasi.
+                Wiramart beroperasi sebagai unit bisnis riil di lingkungan kampus tempat mahasiswa mempraktikkan langsung manajemen ritel, pembukuan digital, dan pengelolaan organisasi.
               </p>
 
               <div className="lp-about__features">
@@ -589,7 +588,7 @@ export default function LandingPage() {
                 9 Divisi Unit Kegiatan Mahasiswa Kewirausahaan
               </h2>
               <p className="lp-section-desc">
-                Setiap divisi memegang peranan krusial dalam menggerakkan ekosistem bisnis Wiramart serta mencetak wirausahawan muda yang tangguh, adaptif, dan berdaya saing dari kampus UNPERBA.
+                Setiap divisi menjalankan peran operasional dan pembinaan usaha mahasiswa di lingkungan Universitas Perwira Purbalingga.
               </p>
             </div>
 
@@ -645,7 +644,7 @@ export default function LandingPage() {
 
             <div className="lp-cta__content">
               <div className="lp-section-badge lp-cta__badge">
-                <Sparkles size={13} aria-hidden="true" />
+                <Store size={13} aria-hidden="true" />
                 <span>Bergabung Sekarang</span>
               </div>
               <h2 id="cta-heading" className="lp-cta__title">
@@ -725,7 +724,7 @@ export default function LandingPage() {
           </div>
 
           <div className="lp-footer__bottom">
-            <div suppressHydrationWarning>&copy; {new Date().getFullYear()} WIRAMART — UKM Kewirausahaan UNPERBA. All rights reserved.</div>
+            <div suppressHydrationWarning>&copy; {new Date().getFullYear()} WIRAMART | UKM Kewirausahaan UNPERBA. All rights reserved.</div>
             <div>Sistem Kasir Digital Terintegrasi</div>
           </div>
         </div>
@@ -760,7 +759,7 @@ export default function LandingPage() {
               Download &amp; Pasang Aplikasi Wiramart
             </h3>
             <p className="lp-pwa-modal-desc">
-              Pasang aplikasi pesan antar Wiramart ke layar utama HP Anda agar bisa dibuka langsung dengan layar sambutan penuh seperti aplikasi native.
+              Pasang ikon aplikasi pesan antar Wiramart ke layar utama HP Anda agar dapat dibuka langsung dalam sekali ketuk.
             </p>
 
             <Link

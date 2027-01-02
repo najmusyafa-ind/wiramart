@@ -14,7 +14,6 @@ import {
   CupSoda,
   UtensilsCrossed,
   Cookie,
-  Sparkles,
   Check,
 } from 'lucide-react';
 import type { KatalogItem } from '@/features/order/katalog.service';
@@ -23,7 +22,6 @@ import { useCart } from '@/features/order/cart.context';
 interface ProductCardProps {
   product: KatalogItem;
   lowStockThreshold?: number;
-  index?: number;
 }
 
 function getCategoryVisual(categoryName: string, productName: string): {
@@ -42,13 +40,12 @@ function getCategoryVisual(categoryName: string, productName: string): {
   if (cat.includes('jajan') || name.includes('snack') || name.includes('permen') || name.includes('coklat')) {
     return { themeClass: 'pwa-visual-snack', Icon: Cookie, tagLabel: 'Camilan Kampus' };
   }
-  return { themeClass: 'pwa-visual-general', Icon: Sparkles, tagLabel: 'Wiramart UNPERBA' };
+  return { themeClass: 'pwa-visual-general', Icon: Package, tagLabel: 'Wiramart UNPERBA' };
 }
 
 export default function ProductCard({
   product,
   lowStockThreshold = 5,
-  index = 0,
 }: ProductCardProps) {
   const { addItem, updateQuantity, getItemQuantity } = useCart();
   const [imgError, setImgError] = React.useState(false);
@@ -101,12 +98,10 @@ export default function ProductCard({
   }).format(displayPrice);
 
   const { themeClass, Icon, tagLabel } = getCategoryVisual(product.categoryName, product.name);
-  const staggerDelayMs = Math.min(index, 11) * 35;
 
   return (
     <div
       className={`pwa-card${qtyInCart > 0 ? ' pwa-card--in-cart' : ''}${justAdded ? ' pwa-card--pop' : ''}`}
-      style={{ animationDelay: `${staggerDelayMs}ms` }}
     >
       {/* Image Wrap */}
       <div className={`pwa-card-image-wrap ${themeClass}`}>

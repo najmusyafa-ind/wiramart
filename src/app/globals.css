@@ -1303,39 +1303,10 @@ button:not(:disabled):not(.no-tactile):active,
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(
-    135deg,
-    hsl(145, 55%, 18%) 0%,
-    hsl(145, 63%, 28%) 50%,
-    hsl(145, 50%, 22%) 100%
-  );
+  background-color: hsl(145, 46%, 20%);
   padding: var(--space-4);
   position: relative;
   overflow: hidden;
-}
-
-/* Decorative background blobs */
-.auth-wrapper::before,
-.auth-wrapper::after {
-  content: '';
-  position: absolute;
-  border-radius: var(--radius-full);
-  opacity: 0.08;
-  pointer-events: none;
-}
-.auth-wrapper::before {
-  width: 500px;
-  height: 500px;
-  background: white;
-  top: -200px;
-  right: -100px;
-}
-.auth-wrapper::after {
-  width: 300px;
-  height: 300px;
-  background: white;
-  bottom: -100px;
-  left: -100px;
 }
 
 .auth-card {
@@ -1348,7 +1319,6 @@ button:not(:disabled):not(.no-tactile):active,
   max-width: 420px;
   position: relative;
   z-index: 1;
-  animation: slide-up var(--duration-slow) var(--ease-out-expo);
 }
 
 .auth-logo {
@@ -3065,12 +3035,7 @@ button:not(:disabled):not(.no-tactile):active,
   left: 50%;
   transform: translateX(-50%);
   z-index: 1;
-  color: hsla(0, 0%, 100%, 0.5);
-  animation: heroScrollBounce 2s ease-in-out infinite;
-}
-@keyframes heroScrollBounce {
-  0%, 100% { transform: translateX(-50%) translateY(0); opacity: 0.5; }
-  50% { transform: translateX(-50%) translateY(6px); opacity: 1; }
+  color: hsla(0, 0%, 100%, 0.65);
 }
 
 /* ── STATS BAR ────────────────────────────────────────────── */
@@ -3098,6 +3063,7 @@ button:not(:disabled):not(.no-tactile):active,
   color: var(--color-accent);
   letter-spacing: -0.02em;
   line-height: 1.1;
+  font-variant-numeric: tabular-nums;
 }
 .lp-stats__label {
   font-size: var(--text-sm);
@@ -4021,7 +3987,7 @@ button:not(:disabled):not(.no-tactile):active,
   border-radius: 22px;
   padding: 20px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.38);
-  max-height: calc(100dvh - 32px);
+  max-height: 90dvh;
   overflow-y: auto;
 }
 
@@ -4046,8 +4012,11 @@ button:not(:disabled):not(.no-tactile):active,
 }
 
 .lp-pwa-modal-close {
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  flex-shrink: 0;
   border-radius: 999px;
   border: 1px solid hsl(145, 20%, 86%);
   background: hsl(145, 25%, 96%);

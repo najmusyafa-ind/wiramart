@@ -288,7 +288,7 @@ function AdminSidebar({ adminName, adminRole = 'ADMIN_SHIFT', isMobileOpen, onCl
                     href={item.href}
                     className="sidebar-nav-item"
                     role="listitem"
-                    aria-label={`${item.label} — download file`}
+                    aria-label={`${item.label} - unduh file`}
                     onClick={onClose}
                     style={{ textDecoration: 'none' }}
                   >
@@ -752,7 +752,7 @@ export default function AdminLayoutClient({
                     type="text"
                     value={modNotesInput}
                     onChange={(e) => setModNotesInput(e.target.value)}
-                    placeholder="Contoh: Piket pagi s/d sore, fokus audit stok snack."
+                    placeholder="Contoh: Piket pagi sampai sore, fokus audit stok snack."
                     style={{
                       width: '100%',
                       minHeight: 44,

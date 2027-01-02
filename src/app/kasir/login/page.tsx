@@ -1289,7 +1289,7 @@ export default function KasirLoginPage() {
                                         borderRadius: 999,
                                       }}
                                     >
-                                      Selesai ({p.attendance.clockInTime ?? '—'} – {p.attendance.clockOutTime ?? '—'})
+                                      Selesai ({p.attendance.clockInTime ?? '-'} – {p.attendance.clockOutTime ?? '-'})
                                     </span>
                                   ) : (
                                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1308,8 +1308,8 @@ export default function KasirLoginPage() {
                                       >
                                         <CheckCircle2 size={12} />
                                         {p.attendance.status === 'TELAT'
-                                          ? `Telat (${p.attendance.clockInTime ?? '—'})`
-                                          : `Hadir (${p.attendance.clockInTime ?? '—'})`}
+                                          ? `Telat (${p.attendance.clockInTime ?? '-'})`
+                                          : `Hadir (${p.attendance.clockInTime ?? '-'})`}
                                       </span>
                                       <button
                                         type="button"
@@ -2549,8 +2549,8 @@ export default function KasirLoginPage() {
                   <div style={{ lineHeight: 1.45 }}>
                     <div style={{ fontWeight: 'var(--weight-semibold)' }}>
                       {isPinLoginMode
-                        ? `${matchedEmployeeByNim?.fullName ?? `NIM ${form.nim.trim()}`} — PIN Keamanan Aktif`
-                        : `Halo ${matchedEmployeeByNim?.fullName ?? ''} — Mode Transisi Lunak`}
+                        ? `${matchedEmployeeByNim?.fullName ?? `NIM ${form.nim.trim()}`} - PIN Keamanan Aktif`
+                        : `Halo ${matchedEmployeeByNim?.fullName ?? ''} - Mode Transisi Lunak`}
                     </div>
                     <div style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>
                       {isPinLoginMode

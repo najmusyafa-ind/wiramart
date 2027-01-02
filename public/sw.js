@@ -4,8 +4,10 @@
 // sekaligus memenuhi syarat wajib Chrome Android WebAPK Install.
 // =============================================================
 
-const CACHE_NAME = 'wiramart-pwa-v1';
+const CACHE_NAME = 'wiramart-pwa-v2';
+const OFFLINE_URL = '/offline.html';
 const STATIC_ASSETS = [
+  OFFLINE_URL,
   '/icon.png',
   '/icon-512.png',
   '/apple-icon.png',
@@ -39,15 +41,46 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Jangan pernah meng-cache endpoint API atau rute autentikasi
-  if (url.pathname.startsWith('/api/') || url.origin !== self.location.origin) {
+  // Jangan pernah mencegat atau meng-cache lintas origin, endpoint API, atau halaman login
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/login' ||
+    url.pathname.endsWith('/login')
+  ) {
     return;
   }
 
-  // Untuk aset ikon statis: network-first dengan fallback cache
+  // Navigasi halaman: network-first agar stok, harga & sesi selalu real-time,
+  // fallback ke /offline.html hanya ketika perangkat offline / gagal jaringan
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request).catch(() =>
+        caches
+          .match(OFFLINE_URL)
+          .catch(() => undefined)
+          .then((cached) =>
+            cached && !cached.redirected
+              ? cached
+              : new Response('Koneksi internet terputus. Silakan coba lagi.', {
+                  status: 503,
+                  headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+                })
+          )
+      )
+    );
+    return;
+  }
+
+  // Untuk aset statis (termasuk URL ber-query hash seperti /icon.png?<hash>): network-first dengan fallback cache
   if (STATIC_ASSETS.includes(url.pathname)) {
     event.respondWith(
-      fetch(request).catch(() => caches.match(request))
+      fetch(request).catch(() =>
+        caches
+          .match(url.pathname)
+          .catch(() => undefined)
+          .then((cached) => (cached && !cached.redirected ? cached : Response.error()))
+      )
     );
   }
 });
